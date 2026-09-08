@@ -150,13 +150,13 @@ std::variant<dbBTerm*, dbITerm*> _dbScanChain::getPin(
   return ((dbScanPin*) dft->scan_pins_->getPtr(scan_pin_id))->getPin();
 }
 
-void _dbScanChain::setPin(dbId<_dbScanPin> _dbScanChain::*field, dbBTerm* pin)
+void _dbScanChain::setPin(dbId<_dbScanPin> _dbScanChain::* field, dbBTerm* pin)
 {
   dbDft* dft = (dbDft*) getOwner();
   this->*field = dbScanPin::create(dft, pin)->getImpl()->getOID();
 }
 
-void _dbScanChain::setPin(dbId<_dbScanPin> _dbScanChain::*field, dbITerm* pin)
+void _dbScanChain::setPin(dbId<_dbScanPin> _dbScanChain::* field, dbITerm* pin)
 {
   dbDft* dft = (dbDft*) getOwner();
   this->*field = dbScanPin::create(dft, pin)->getImpl()->getOID();
@@ -250,6 +250,33 @@ dbScanChain* dbScanChain::create(dbDft* dft)
 {
   _dbDft* obj = (_dbDft*) dft;
   return (dbScanChain*) obj->scan_chains_->create();
+}
+
+void dbScanChain::destroy(dbScanChain* scan_chain_)
+{
+  if (scan_chain_ == nullptr) {
+    return;
+  }
+
+  _dbScanChain* scan_chain = (_dbScanChain*) scan_chain_;
+  _dbDft* dft = (_dbDft*) scan_chain->getOwner();
+
+  // Destroying the scan_partitions_ table would leak the dbScanInsts its
+  // lists point into, which are owned by the block, so cascade first.
+  dbSet<dbScanPartition> partitions = scan_chain_->getScanPartitions();
+  for (auto itr = partitions.begin(); itr != partitions.end();) {
+    dbScanPartition* partition = *itr++;
+    dbScanPartition::destroy(partition);
+  }
+
+  // setScanIn/setScanOut/setScanEnable/setTestMode each create a fresh scan
+  // pin, so these four are reachable only through this chain.
+  _dbScanPin::destroy(dft, scan_chain->scan_in_);
+  _dbScanPin::destroy(dft, scan_chain->scan_out_);
+  _dbScanPin::destroy(dft, scan_chain->scan_enable_);
+  _dbScanPin::destroy(dft, scan_chain->test_mode_);
+
+  dft->scan_chains_->destroy(scan_chain);
 }
 
 // User Code End dbScanChainPublicMethods

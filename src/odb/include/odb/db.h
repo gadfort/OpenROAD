@@ -3647,6 +3647,13 @@ class dbVia : public dbObject
   static dbVia* copy(dbBlock* dst, dbVia* src);
 
   ///
+  /// Destroy a block via along with the boxes making up its shape. This is
+  /// rejected with an error if the via is still placed on a special wire, on
+  /// a routing wire, or referenced by a rotated via.
+  ///
+  static void destroy(dbVia* via);
+
+  ///
   /// Translate a database-id back to a pointer.
   ///
   static dbVia* getVia(dbBlock* block, uint32_t oid);
@@ -5402,6 +5409,12 @@ class dbSite : public dbObject
   /// Returns nullptr if a site with this name already exists
   ///
   static dbSite* create(dbLib* lib, const char* name);
+
+  ///
+  /// Destroy a site. This is rejected with an error if the site is still
+  /// referenced by a dbMaster, a dbRow, or the row pattern of a hybrid site.
+  ///
+  static void destroy(dbSite* site);
 
   ///
   /// Translate a database-id back to a pointer.
@@ -7416,6 +7429,13 @@ class dbChipBump : public dbObject
 
   static dbChipBump* create(dbChipRegion* chip_region, dbInst* inst);
 
+  ///
+  /// Destroy a chip bump and drop the back-references the dbInst and dbBTerm
+  /// hold to it. This is rejected with an error if any dbChipBumpInst has
+  /// already instantiated the bump in an assembled hierarchy.
+  ///
+  static void destroy(dbChipBump* chip_bump_);
+
   // User Code End dbChipBump
 };
 
@@ -7616,6 +7636,13 @@ class dbChipRegion : public dbObject
                               const std::string& name,
                               Side side,
                               dbTechLayer* layer);
+
+  ///
+  /// Destroy a chip region along with every dbChipBump it holds. This is
+  /// rejected with an error if any dbChipRegionInst has already instantiated
+  /// the region in an assembled hierarchy.
+  ///
+  static void destroy(dbChipRegion* chip_region_);
 
   // User Code End dbChipRegion
 };
@@ -7893,6 +7920,8 @@ class dbDft : public dbObject
 
   bool isScanInserted() const;
 
+  dbSet<dbScanPin> getScanPins() const;
+
   dbSet<dbScanChain> getScanChains() const;
 };
 
@@ -7985,6 +8014,12 @@ class dbGCellGrid : public dbObject
 
   dbMatrix<dbGCellGrid::GCellData> getDirectionCongestionMap(
       const dbTechLayerDir& direction);
+
+  ///
+  /// Destroy the gcell grid of a block. The grid is a block singleton and
+  /// nothing else in the database refers to it, so this always succeeds.
+  ///
+  static void destroy(dbGCellGrid* grid_);
   // User Code End dbGCellGrid
 };
 
@@ -9183,6 +9218,13 @@ class dbScanChain : public dbObject
   const std::string& getTestModeName() const;
 
   static dbScanChain* create(dbDft* dft);
+
+  ///
+  /// Destroy this scan chain along with every dbScanPartition, dbScanList and
+  /// dbScanInst below it. The dbScanPins the chain refers to are owned by the
+  /// dbDft and are left in place.
+  ///
+  static void destroy(dbScanChain* scan_chain_);
   // User Code End dbScanChain
 };
 
@@ -9234,6 +9276,12 @@ class dbScanInst : public dbObject
   void insertAtFront(dbScanList* scan_list);
 
   static dbScanInst* create(dbScanList* scan_list, dbInst* inst);
+
+  ///
+  /// Unlink this scan inst from the dbScanList holding it, if any, and
+  /// destroy it. The underlying dbInst is left untouched.
+  ///
+  static void destroy(dbScanInst* scan_inst_);
   // User Code End dbScanInst
 };
 
@@ -9249,6 +9297,11 @@ class dbScanList : public dbObject
   dbSet<dbScanInst> getScanInsts() const;
   dbScanInst* add(dbInst* inst);
   static dbScanList* create(dbScanPartition* scan_partition);
+
+  ///
+  /// Destroy this scan list along with every dbScanInst it holds.
+  ///
+  static void destroy(dbScanList* scan_list_);
   // User Code End dbScanList
 };
 
@@ -9268,6 +9321,12 @@ class dbScanPartition : public dbObject
   void setName(const std::string& name);
 
   static dbScanPartition* create(dbScanChain* chain);
+
+  ///
+  /// Destroy this partition along with every dbScanList it holds and every
+  /// dbScanInst those lists hold.
+  ///
+  static void destroy(dbScanPartition* scan_partition_);
   // User Code End dbScanPartition
 };
 
@@ -9285,6 +9344,12 @@ class dbScanPin : public dbObject
   void setPin(dbITerm* iterm);
   static dbScanPin* create(dbDft* dft, dbBTerm* bterm);
   static dbScanPin* create(dbDft* dft, dbITerm* iterm);
+
+  ///
+  /// Destroy a scan pin. This is rejected with an error if any dbScanChain or
+  /// dbScanInst still refers to the pin; clear those references first.
+  ///
+  static void destroy(dbScanPin* scan_pin_);
   // User Code End dbScanPin
 };
 

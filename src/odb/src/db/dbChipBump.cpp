@@ -13,8 +13,11 @@
 // User Code Begin Includes
 #include "dbBTerm.h"
 #include "dbBlock.h"
+#include "dbChipBumpInst.h"
 #include "dbChipRegion.h"
+#include "dbDatabase.h"
 #include "dbNet.h"
+#include "odb/dbSet.h"
 #include "utl/Logger.h"
 // User Code End Includes
 namespace odb {
@@ -179,6 +182,52 @@ dbChipBump* dbChipBump::create(dbChipRegion* chip_region, dbInst* inst)
   _inst->chip_region_ = _chip_region->getOID();
   _inst->bump_ = obj->getOID();
   return (dbChipBump*) obj;
+}
+
+void dbChipBump::destroy(dbChipBump* chip_bump_)
+{
+  if (chip_bump_ == nullptr) {
+    return;
+  }
+
+  _dbChipBump* chip_bump = (_dbChipBump*) chip_bump_;
+  _dbChipRegion* chip_region = (_dbChipRegion*) chip_bump->getOwner();
+  _dbDatabase* db = chip_bump->getDatabase();
+  utl::Logger* logger = chip_bump->getImpl()->getLogger();
+
+  // A dbChipBumpInst is an instantiation of this bump in an assembled
+  // hierarchy. Tearing the bump out would leave those instances dangling, and
+  // silently deleting them would quietly change the assembly, so refuse.
+  // Every chip region owns its own bump table, so bump ids repeat across
+  // regions and only the resolved pointer identifies the bump.
+  for (dbChipBumpInst* bump_inst :
+       dbSet<dbChipBumpInst>((dbObject*) db, db->chip_bump_inst_tbl_)) {
+    if (bump_inst->getChipBump() == chip_bump_) {
+      logger->error(utl::ODB,
+                    566,
+                    "Cannot destroy chip bump of inst {} because it is still "
+                    "instantiated by a chip bump inst",
+                    chip_bump_->getInst()->getName());
+    }
+  }
+
+  _dbBlock* block = (_dbBlock*) chip_bump_->getChip()->getBlock();
+
+  if (chip_bump->inst_ != 0) {
+    _dbInst* inst = block->inst_tbl_->getPtr(chip_bump->inst_);
+    inst->bump_ = 0;
+    inst->chip_region_ = 0;
+  }
+
+  if (chip_bump->bterm_ != 0) {
+    _dbBTerm* bterm = block->bterm_tbl_->getPtr(chip_bump->bterm_);
+    bterm->chip_bump_ = 0;
+    bterm->chip_region_ = 0;
+  }
+
+  // The dbNet association is a plain forward reference; the net keeps no
+  // pointer back to the bump.
+  chip_region->chip_bump_tbl_->destroy(chip_bump);
 }
 
 // User Code End dbChipBumpPublicMethods

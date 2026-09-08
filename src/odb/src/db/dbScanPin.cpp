@@ -13,7 +13,13 @@
 #include "dbTable.h"
 #include "odb/db.h"
 // User Code Begin Includes
+#include <cstdint>
 #include <type_traits>
+
+#include "dbScanChain.h"
+#include "dbScanInst.h"
+#include "odb/dbSet.h"
+#include "utl/Logger.h"
 namespace {
 template <class>
 inline constexpr bool always_false_v = false;
@@ -70,6 +76,16 @@ void _dbScanPin::collectMemInfo(MemInfo& info)
   info.size += sizeof(*this);
 }
 
+// User Code Begin PrivateMethods
+void _dbScanPin::destroy(_dbDft* dft, dbId<_dbScanPin> pin_id)
+{
+  if (pin_id == 0) {
+    return;
+  }
+  dft->scan_pins_->destroy(dft->scan_pins_->getPtr(pin_id));
+}
+// User Code End PrivateMethods
+
 ////////////////////////////////////////////////////////////////////
 //
 // dbScanPin - Methods
@@ -125,6 +141,49 @@ dbScanPin* dbScanPin::create(dbDft* dft, dbITerm* iterm)
   _dbScanPin* scan_pin = (_dbScanPin*) obj->scan_pins_->create();
   ((dbScanPin*) scan_pin)->setPin(iterm);
   return (dbScanPin*) scan_pin;
+}
+
+void dbScanPin::destroy(dbScanPin* scan_pin_)
+{
+  if (scan_pin_ == nullptr) {
+    return;
+  }
+
+  _dbScanPin* scan_pin = (_dbScanPin*) scan_pin_;
+  _dbDft* dft = (_dbDft*) scan_pin->getOwner();
+  _dbBlock* block = (_dbBlock*) dft->getOwner();
+  const uint32_t oid = scan_pin->getOID();
+  utl::Logger* logger = scan_pin->getImpl()->getLogger();
+
+  // A scan pin is shared: chains and scan insts hold ids into the dft's pin
+  // table. Dropping one out from under them would leave dangling ids, so
+  // refuse and let the caller clear the reference first.
+  for (dbScanChain* chain : ((dbDft*) dft)->getScanChains()) {
+    _dbScanChain* scan_chain = (_dbScanChain*) chain;
+    if (scan_chain->scan_in_ == oid || scan_chain->scan_out_ == oid
+        || scan_chain->scan_enable_ == oid || scan_chain->test_mode_ == oid) {
+      logger->error(utl::ODB,
+                    564,
+                    "Can't destroy scan pin still referenced by scan chain {}",
+                    scan_chain->name_);
+    }
+  }
+
+  for (dbScanInst* scan_inst_ :
+       dbSet<dbScanInst>((dbObject*) block, block->scan_inst_tbl_)) {
+    _dbScanInst* scan_inst = (_dbScanInst*) scan_inst_;
+    if (scan_inst->access_pins_.first == oid
+        || scan_inst->access_pins_.second == oid
+        || scan_inst->scan_enable_ == oid) {
+      logger->error(
+          utl::ODB,
+          565,
+          "Can't destroy scan pin still referenced by the scan inst of {}",
+          scan_inst_->getInst()->getName());
+    }
+  }
+
+  dft->scan_pins_->destroy(scan_pin);
 }
 
 // User Code End dbScanPinPublicMethods

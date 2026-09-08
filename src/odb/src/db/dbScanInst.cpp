@@ -22,6 +22,7 @@
 #include <variant>
 
 #include "dbBlock.h"
+#include "odb/dbSet.h"
 // User Code End Includes
 namespace odb {
 template class dbTable<_dbScanInst>;
@@ -261,6 +262,74 @@ dbScanInst* dbScanInst::create(dbScanList* scan_list, dbInst* inst)
   scan_inst->inst_ = inst_id;
   block->inst_scan_inst_map_[(dbId<_dbInst>) inst_id] = scan_inst->getId();
   return (dbScanInst*) scan_inst;
+}
+
+namespace {
+
+// A _dbScanInst does not store a back-pointer to the dbScanList holding it,
+// so the head of a list can only be identified by searching the dft. Returns
+// nullptr when the scan inst is not the head of any list, which also covers a
+// scan inst that was created but never inserted into a list.
+_dbScanList* findListHeadedBy(_dbBlock* block, uint32_t scan_inst_oid)
+{
+  dbBlock* block_ = (dbBlock*) block;
+  for (dbScanChain* chain : block_->getDft()->getScanChains()) {
+    for (dbScanPartition* partition : chain->getScanPartitions()) {
+      for (dbScanList* scan_list : partition->getScanLists()) {
+        _dbScanList* list = (_dbScanList*) scan_list;
+        if (list->first_scan_inst_ == scan_inst_oid) {
+          return list;
+        }
+      }
+    }
+  }
+  return nullptr;
+}
+
+}  // namespace
+
+void dbScanInst::destroy(dbScanInst* scan_inst_)
+{
+  if (scan_inst_ == nullptr) {
+    return;
+  }
+
+  _dbScanInst* scan_inst = (_dbScanInst*) scan_inst_;
+  _dbBlock* block = (_dbBlock*) scan_inst->getOwner();
+  const uint32_t oid = scan_inst->getOID();
+
+  if (scan_inst->prev_list_scan_inst_ != 0) {
+    _dbScanInst* prev
+        = block->scan_inst_tbl_->getPtr(scan_inst->prev_list_scan_inst_);
+    prev->next_list_scan_inst_ = scan_inst->next_list_scan_inst_;
+  } else {
+    _dbScanList* list = findListHeadedBy(block, oid);
+    if (list != nullptr) {
+      list->first_scan_inst_ = scan_inst->next_list_scan_inst_;
+    }
+  }
+
+  if (scan_inst->next_list_scan_inst_ != 0) {
+    _dbScanInst* next
+        = block->scan_inst_tbl_->getPtr(scan_inst->next_list_scan_inst_);
+    next->prev_list_scan_inst_ = scan_inst->prev_list_scan_inst_;
+  }
+
+  // A dbInst may be covered by more than one dbScanInst, so only drop the
+  // mapping when it still points at the scan inst being destroyed.
+  auto entry = block->inst_scan_inst_map_.find(scan_inst->inst_);
+  if (entry != block->inst_scan_inst_map_.end() && entry->second == oid) {
+    block->inst_scan_inst_map_.erase(entry);
+  }
+
+  // The scan pins are created fresh by setAccessPins/setScanEnable and are
+  // reachable only through this scan inst, so they go with it.
+  _dbDft* dft = block->dft_tbl_->getPtr(block->dft_);
+  _dbScanPin::destroy(dft, scan_inst->access_pins_.first);
+  _dbScanPin::destroy(dft, scan_inst->access_pins_.second);
+  _dbScanPin::destroy(dft, scan_inst->scan_enable_);
+
+  block->scan_inst_tbl_->destroy(scan_inst);
 }
 
 // User Code End dbScanInstPublicMethods

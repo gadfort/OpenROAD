@@ -116,6 +116,26 @@ dbScanPartition* dbScanPartition::create(dbScanChain* chain)
   return (dbScanPartition*) (scan_chain->scan_partitions_->create());
 }
 
+void dbScanPartition::destroy(dbScanPartition* scan_partition_)
+{
+  if (scan_partition_ == nullptr) {
+    return;
+  }
+
+  _dbScanPartition* scan_partition = (_dbScanPartition*) scan_partition_;
+  _dbScanChain* scan_chain = (_dbScanChain*) scan_partition->getOwner();
+
+  // Destroying the scan_lists_ table would leak the dbScanInsts it points
+  // into, which are owned by the block, so tear the lists down first.
+  dbSet<dbScanList> scan_lists = scan_partition_->getScanLists();
+  for (auto itr = scan_lists.begin(); itr != scan_lists.end();) {
+    dbScanList* scan_list = *itr++;
+    dbScanList::destroy(scan_list);
+  }
+
+  scan_chain->scan_partitions_->destroy(scan_partition);
+}
+
 // User Code End dbScanPartitionPublicMethods
 }  // namespace odb
    // Generator Code End Cpp

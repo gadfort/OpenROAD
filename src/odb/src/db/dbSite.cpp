@@ -10,13 +10,20 @@
 #include <tuple>
 #include <vector>
 
+#include "dbBlock.h"
+#include "dbChip.h"
 #include "dbCommon.h"
 #include "dbCore.h"
 #include "dbDatabase.h"
+#include "dbHashTable.hpp"
 #include "dbLib.h"
+#include "dbMaster.h"
+#include "dbRow.h"
 #include "dbTable.h"
 #include "odb/db.h"
+#include "odb/dbSet.h"
 #include "odb/dbTypes.h"
+#include "utl/Logger.h"
 
 namespace odb {
 
@@ -286,6 +293,75 @@ dbSite* dbSite::getSite(dbLib* lib, uint32_t oid)
 {
   _dbLib* lib_impl = (_dbLib*) lib;
   return (dbSite*) lib_impl->site_tbl_->getPtr(oid);
+}
+
+void dbSite::destroy(dbSite* site_)
+{
+  if (site_ == nullptr) {
+    return;
+  }
+
+  _dbSite* site = (_dbSite*) site_;
+  _dbLib* lib = (_dbLib*) site->getOwner();
+  _dbDatabase* db = site->getDatabase();
+  const uint32_t site_oid = site->getOID();
+  const uint32_t lib_oid = lib->getOID();
+  utl::Logger* logger = site->getImpl()->getLogger();
+
+  // Site ids are only unique within a lib, so every reference has to be
+  // matched on the (lib, site) pair rather than on the site id alone.
+  for (dbLib* other_lib_ : ((dbDatabase*) db)->getLibs()) {
+    _dbLib* other_lib = (_dbLib*) other_lib_;
+
+    for (dbMaster* master_ : other_lib_->getMasters()) {
+      _dbMaster* master = (_dbMaster*) master_;
+      if (master->site_ == site_oid && master->lib_for_site_ == lib_oid) {
+        logger->error(utl::ODB,
+                      568,
+                      "Can't destroy site {} which is still used by master {}",
+                      site->name_,
+                      master_->getName());
+      }
+    }
+
+    // A hybrid site names other sites in its row pattern.
+    for (dbSite* other_site_ :
+         dbSet<dbSite>((dbObject*) other_lib, other_lib->site_tbl_)) {
+      _dbSite* other_site = (_dbSite*) other_site_;
+      if (other_site == site) {
+        continue;
+      }
+      for (const OrientedSiteInternal& entry : other_site->row_pattern_) {
+        if (entry.site == site_oid && entry.lib == lib_oid) {
+          logger->error(utl::ODB,
+                        570,
+                        "Can't destroy site {} which is still used by the row "
+                        "pattern of hybrid site {}",
+                        site->name_,
+                        other_site->name_);
+        }
+      }
+    }
+  }
+
+  for (dbChip* chip_ : ((dbDatabase*) db)->getChips()) {
+    _dbChip* chip = (_dbChip*) chip_;
+    for (dbBlock* block_ : dbSet<dbBlock>((dbObject*) chip, chip->block_tbl_)) {
+      for (dbRow* row_ : block_->getRows()) {
+        _dbRow* row = (_dbRow*) row_;
+        if (row->site_ == site_oid && row->lib_ == lib_oid) {
+          logger->error(utl::ODB,
+                        569,
+                        "Can't destroy site {} which is still used by row {}",
+                        site->name_,
+                        row->name_);
+        }
+      }
+    }
+  }
+
+  lib->site_hash_.remove(site);
+  lib->site_tbl_->destroy(site);
 }
 
 void _dbSite::collectMemInfo(MemInfo& info)

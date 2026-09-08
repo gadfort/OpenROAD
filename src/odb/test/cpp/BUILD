@@ -95,6 +95,17 @@ cc_test(
 )
 
 cc_test(
+    name = "TestDbDestroy",
+    srcs = ["TestDbDestroy.cpp"],
+    deps = [
+        "//src/odb/src/db",
+        "//src/odb/test/cpp/helper",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "TestGCellGrid",
     srcs = ["TestGCellGrid.cpp"],
     deps = [

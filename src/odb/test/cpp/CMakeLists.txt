@@ -15,6 +15,7 @@ add_executable(TestModule TestModule.cpp)
 add_executable(TestLef58Properties TestLef58Properties.cpp)
 add_executable(TestGroup TestGroup.cpp)
 add_executable(TestDbSet TestDbSet.cpp)
+add_executable(TestDbDestroy TestDbDestroy.cpp)
 add_executable(TestGCellGrid TestGCellGrid.cpp)
 add_executable(TestGCellTileSize TestGCellTileSize.cpp)
 add_executable(TestJournal TestJournal.cpp)
@@ -76,6 +77,11 @@ target_link_libraries(TestGroup
         ${GTEST_LIBS}
 )
 target_link_libraries(TestDbSet
+        db
+        odb_test_helper
+        ${GTEST_LIBS}
+)
+target_link_libraries(TestDbDestroy
         db
         odb_test_helper
         ${GTEST_LIBS}
@@ -189,6 +195,7 @@ gtest_discover_tests(OdbGTests
 )
 
 add_dependencies(build_and_test
+        TestDbDestroy
         TestCallBacks
         TestGeom
         TestModule

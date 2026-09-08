@@ -419,8 +419,7 @@
       "parent": "dbDft",
       "child": "dbScanPin",
       "type": "1_n",
-      "tbl_name": "scan_pins_",
-      "flags": ["no-get"]
+      "tbl_name": "scan_pins_"
     },
     {
       "parent": "dbScanChain",

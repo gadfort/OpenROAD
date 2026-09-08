@@ -21,6 +21,10 @@ set(TEST_LIBS
 add_executable(TestScanChain TestScanChain.cpp)
 target_link_libraries(TestScanChain ${TEST_LIBS})
 
+add_executable(TestScanDestroy TestScanDestroy.cpp)
+target_link_libraries(TestScanDestroy ${TEST_LIBS})
+add_dependencies(build_and_test TestScanDestroy)
+
 # Skip TestScanChain tests since they are called via cpp_tests.tcl, which is
 # preferred since BASE_DIR is set and the output files are written to the
 # results dir. Running TestScanChain outside of cpp_tests.tcl results in the

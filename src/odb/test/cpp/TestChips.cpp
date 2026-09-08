@@ -602,5 +602,78 @@ TEST_F(SimpleDbFixture, test_chip_parasitics_serialization)
   EXPECT_EQ(r_seg2->getTargetCapNode()->getChipNet(), net2);
 }
 
+///////////////////////////////////////////////////////////////////////////
+// dbChipBump::destroy / dbChipRegion::destroy
+///////////////////////////////////////////////////////////////////////////
+
+TEST_F(ChipHierarchyFixture, test_chip_bump_destroy_rejected_when_instantiated)
+{
+  // io_inst instantiated io_chip_region_r1, which minted a dbChipBumpInst for
+  // io_bump. Pulling the bump out would leave that instance dangling.
+  ASSERT_EQ(db_->getChipBumpInsts().size(), 2);
+
+  EXPECT_ANY_THROW(dbChipBump::destroy(io_bump));
+  EXPECT_EQ(io_chip_region_r1->getChipBumps().size(), 1);
+
+  // With the chip inst gone the bump instance goes with it, and the bump can
+  // then be destroyed.
+  dbChipInst::destroy(io_inst);
+  dbChipBump::destroy(io_bump);
+  EXPECT_EQ(io_chip_region_r1->getChipBumps().size(), 0);
+}
+
+TEST_F(ChipHierarchyFixture, test_chip_bump_destroy_clears_back_references)
+{
+  dbChipInst::destroy(io_inst);
+
+  dbInst* inst = io_bump->getInst();
+  dbBTerm* bterm
+      = dbBTerm::create(dbNet::create(io_chip->getBlock(), "n1"), "bt1");
+  io_bump->setBTerm(bterm);
+  ASSERT_EQ(inst->getChipBump(), io_bump);
+  ASSERT_EQ(bterm->getChipBump(), io_bump);
+
+  dbChipBump::destroy(io_bump);
+
+  EXPECT_EQ(inst->getChipBump(), nullptr);
+  EXPECT_EQ(bterm->getChipBump(), nullptr);
+  // The dbInst and dbBTerm themselves survive.
+  EXPECT_EQ(io_chip->getBlock()->findInst("io_bump"), inst);
+}
+
+TEST_F(ChipHierarchyFixture,
+       test_chip_region_destroy_rejected_when_instantiated)
+{
+  // memory_inst instantiated every region of memory_chip.
+  ASSERT_GT(db_->getChipRegionInsts().size(), 0);
+
+  EXPECT_ANY_THROW(dbChipRegion::destroy(memory_chip_region_r1));
+  EXPECT_EQ(memory_chip->findChipRegion("R1"), memory_chip_region_r1);
+}
+
+TEST_F(ChipHierarchyFixture, test_chip_region_destroy_cascades_to_its_bumps)
+{
+  dbChipInst::destroy(io_inst);
+  dbInst* inst = io_bump->getInst();
+  ASSERT_EQ(io_chip_region_r1->getChipBumps().size(), 1);
+
+  dbChipRegion::destroy(io_chip_region_r1);
+
+  EXPECT_EQ(io_chip->findChipRegion("R1"), nullptr);
+  // The cascade ran dbChipBump::destroy, so the inst back-reference is clear.
+  EXPECT_EQ(inst->getChipBump(), nullptr);
+  // The name is free again.
+  EXPECT_NE(
+      dbChipRegion::create(io_chip, "R1", dbChipRegion::Side::FRONT, layer_M1),
+      nullptr);
+}
+
+TEST_F(ChipHierarchyFixture, test_chip_destroy_null_is_a_no_op)
+{
+  dbChipBump::destroy(nullptr);
+  dbChipRegion::destroy(nullptr);
+  SUCCEED();
+}
+
 }  // namespace
 }  // namespace odb

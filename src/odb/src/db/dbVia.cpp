@@ -17,11 +17,16 @@
 #include "dbCommon.h"
 #include "dbCore.h"
 #include "dbDatabase.h"
+#include "dbNet.h"
+#include "dbSBox.h"
+#include "dbSWire.h"
 #include "dbTable.h"
 #include "dbTech.h"
 #include "dbTechLayer.h"
 #include "dbTechVia.h"
 #include "dbTechViaGenerateRule.h"
+#include "dbWire.h"
+#include "dbWireOpcode.h"
 #include "odb/db.h"
 #include "odb/dbSet.h"
 #include "odb/dbTypes.h"
@@ -538,6 +543,101 @@ dbVia* dbVia::getVia(dbBlock* block_, uint32_t dbid_)
 {
   _dbBlock* block = (_dbBlock*) block_;
   return (dbVia*) block->via_tbl_->getPtr(dbid_);
+}
+
+namespace {
+
+// Returns true if any wire on the block places the given block via. Wires
+// encode a block via as a kVia opcode whose operand is the via id.
+bool viaIsOnAWire(_dbBlock* block, uint32_t via_oid, std::string& net_name)
+{
+  for (dbNet* net : ((dbBlock*) block)->getNets()) {
+    for (dbWire* wire_ : {net->getWire(), net->getGlobalWire()}) {
+      if (wire_ == nullptr) {
+        continue;
+      }
+      _dbWire* wire = (_dbWire*) wire_;
+      for (uint32_t i = 0; i < wire->opcodes_.size(); ++i) {
+        if ((wire->opcodes_[i] & WOP_OPCODE_MASK) == kVia
+            && (uint32_t) wire->data_[i] == via_oid) {
+          net_name = net->getName();
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
+void dbVia::destroy(dbVia* via_)
+{
+  if (via_ == nullptr) {
+    return;
+  }
+
+  _dbVia* via = (_dbVia*) via_;
+  _dbBlock* block = (_dbBlock*) via->getOwner();
+  const uint32_t oid = via->getOID();
+  utl::Logger* logger = via->getImpl()->getLogger();
+
+  // Shapes and wires only hold the via id, so a destroyed via would leave
+  // them pointing at whatever the table hands out next. Refuse instead.
+  // dbSBox::create is the only thing that sets is_block_via, so special-wire
+  // shapes are the only boxes that can name a block via.
+  for (dbSBox* sbox_ : dbSet<dbSBox>((dbObject*) block, block->sbox_tbl_)) {
+    _dbSBox* sbox = (_dbSBox*) sbox_;
+    if (sbox->flags_.is_block_via && sbox->flags_.via_id == oid) {
+      logger->error(utl::ODB,
+                    571,
+                    "Can't destroy via {} which is still used by the special "
+                    "wire of net {}",
+                    via->name_,
+                    sbox_->getSWire()->getNet()->getName());
+    }
+  }
+
+  std::string net_name;
+  if (viaIsOnAWire(block, oid, net_name)) {
+    logger->error(utl::ODB,
+                  572,
+                  "Can't destroy via {} which is still used by the wire of "
+                  "net {}",
+                  via->name_,
+                  net_name);
+  }
+
+  for (dbVia* other_via_ : ((dbBlock*) block)->getVias()) {
+    _dbVia* other_via = (_dbVia*) other_via_;
+    if (other_via->flags_.is_rotated && other_via->flags_.is_tech_via == 0
+        && other_via->rotated_via_id_ == oid) {
+      logger->error(utl::ODB,
+                    573,
+                    "Can't destroy via {} which is still rotated into via {}",
+                    via->name_,
+                    other_via->name_);
+    }
+  }
+
+  // The via owns its shape boxes and its cached bbox.
+  dbSet<dbBox> boxes = via_->getBoxes();
+  for (auto itr = boxes.begin(); itr != boxes.end();) {
+    _dbBox* box = (_dbBox*) *itr++;
+    dbProperty::destroyProperties(box);
+    block->box_tbl_->destroy(box);
+  }
+  via->boxes_ = 0U;
+
+  if (via->bbox_ != 0) {
+    _dbBox* bbox = block->box_tbl_->getPtr(via->bbox_);
+    dbProperty::destroyProperties(bbox);
+    block->box_tbl_->destroy(bbox);
+    via->bbox_ = 0U;
+  }
+
+  dbProperty::destroyProperties(via);
+  block->via_tbl_->destroy(via);
 }
 
 void create_via_boxes(_dbVia* via, const dbViaParams& P)

@@ -537,6 +537,21 @@ dbMatrix<dbGCellGrid::GCellData> dbGCellGrid::getDirectionCongestionMap(
   }
   return congestion;
 }
+
+void dbGCellGrid::destroy(dbGCellGrid* grid_)
+{
+  if (grid_ == nullptr) {
+    return;
+  }
+
+  _dbGCellGrid* grid = (_dbGCellGrid*) grid_;
+  _dbBlock* block = (_dbBlock*) grid->getOwner();
+
+  // The grid is a per-block singleton, so nothing holds a dbId to it and
+  // there is nothing to cascade into.
+  block->gcell_grid_ = 0;
+  block->gcell_grid_tbl_->destroy(grid);
+}
 // User Code End dbGCellGridPublicMethods
 }  // namespace odb
 // Generator Code End Cpp

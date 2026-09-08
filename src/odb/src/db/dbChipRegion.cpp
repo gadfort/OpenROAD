@@ -17,8 +17,10 @@
 #include <cstdint>
 
 #include "dbChip.h"
+#include "dbChipBump.h"
 #include "dbChipInst.h"
 #include "dbChipRegionInst.h"
+#include "dbDatabase.h"
 #include "dbTech.h"
 #include "odb/dbObject.h"
 #include "odb/geom.h"
@@ -246,6 +248,44 @@ dbChipRegion* dbChipRegion::create(dbChip* chip,
   }
 
   return (dbChipRegion*) chip_region;
+}
+
+void dbChipRegion::destroy(dbChipRegion* chip_region_)
+{
+  if (chip_region_ == nullptr) {
+    return;
+  }
+
+  _dbChipRegion* chip_region = (_dbChipRegion*) chip_region_;
+  _dbChip* chip = (_dbChip*) chip_region->getOwner();
+  _dbDatabase* db = chip_region->getDatabase();
+  utl::Logger* logger = chip_region->getImpl()->getLogger();
+
+  // A dbChipRegionInst is an instantiation of this region in an assembled
+  // hierarchy. Removing the region would leave those instances dangling.
+  // Every chip owns its own region table, so region ids repeat across chips
+  // and only the resolved pointer identifies the region.
+  for (dbChipRegionInst* region_inst :
+       dbSet<dbChipRegionInst>((dbObject*) db, db->chip_region_inst_tbl_)) {
+    if (region_inst->getChipRegion() == chip_region_) {
+      logger->error(utl::ODB,
+                    567,
+                    "Cannot destroy chip region {} because it is still "
+                    "instantiated by a chip region inst",
+                    chip_region->name_);
+    }
+  }
+
+  // The bumps live in this region's own table, so cascade: each one still has
+  // dbInst and dbBTerm back-references to clear.
+  dbSet<dbChipBump> chip_bumps = chip_region_->getChipBumps();
+  for (auto itr = chip_bumps.begin(); itr != chip_bumps.end();) {
+    dbChipBump* chip_bump = *itr++;
+    dbChipBump::destroy(chip_bump);
+  }
+
+  chip->chip_region_map_.erase(chip_region->name_);
+  chip->chip_region_tbl_->destroy(chip_region);
 }
 // User Code End dbChipRegionPublicMethods
 }  // namespace odb
