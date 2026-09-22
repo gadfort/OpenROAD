@@ -3034,11 +3034,21 @@ RepairChannelStraps::findRepairChannels(
   //
   // A channel that is contained but reaches further across the strap is a
   // different shape rather than a piece of one run -- the two halves of a jog,
-  // say -- and repairing those separately is right.  The two are told apart by
-  // the strap width, because a difference narrower than that cannot hold a
-  // strap of its own and so describes the same row: across the tests the
-  // difference is either none at all or several times the width, never in
-  // between.
+  // say -- and repairing those separately is right.
+  //
+  // The strap width is a scale to measure that against, not a derivation from
+  // one: the repair strap crosses these shapes at a right angle, so it does
+  // not have to sit in the extra reach to serve what is there.  What decides
+  // the number is that the two cases do not come close to each other.  A piece
+  // of one run is cut along the run and reaches exactly as far across it, so
+  // the difference is zero; the shapes that are not pieces are microns away.
+  // Over the tests: 184 contained pairs at no difference at all, and the two
+  // halves of the jog in macros_narrow_channel_jog at 12 and 18 um against a
+  // 2.8 um strap.  Anything from one dbu to 12 um behaves alike.
+  //
+  // Erring high is the safer side of that range.  Too low and a run is
+  // repaired in pieces again, which is a quietly worse grid; too high and a
+  // jog is taken for one run, which fails as PDN-0179 and is caught.
   const auto is_piece_of = [is_horizontal = target->isHorizontal(),
                             strap_width = target->getWidth()](
                                const RepairChannelArea& whole,
