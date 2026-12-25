@@ -105,10 +105,17 @@ TEST_F(ICeWallTest, BumpArrayMakeRemoveSingleAndRemoveArrayAndTypeErrors)
   // Null or wrong master type raises PAD-0023 / PAD-0011.
   EXPECT_LOGGER_ERROR(
       icewall_->makeBumpArray(nullptr, {0, 0}, 1, 1, 1000, 1000), "PAD-0023");
+  EXPECT_LOGGER_ERROR(icewall_->removeBumpArray(nullptr), "PAD-0023");
   EXPECT_LOGGER_ERROR(
       icewall_->makeBumpArray(pad_master_, {0, 0}, 1, 1, 1000, 1000),
       "PAD-0011");
   EXPECT_LOGGER_ERROR(icewall_->removeBumpArray(pad_master_), "PAD-0011");
+
+  // Zero rows or columns creates no bump instances.
+  icewall_->makeBumpArray(bump_master_, {0, 0}, 0, 3, 4000, 4000, "Z0_");
+  icewall_->makeBumpArray(bump_master_, {0, 0}, 2, 0, 4000, 4000, "Z1_");
+  EXPECT_EQ(block_->findInst("Z0_0_0"), nullptr);
+  EXPECT_EQ(block_->findInst("Z1_0_0"), nullptr);
 
   // Non-bump instance passed to removeBump raises PAD-0012.
   odb::dbInst* non_bump = placeInst(pad_master_, "not_a_bump", {0, 0});
@@ -273,6 +280,14 @@ TEST_F(ICeWallTest, AssignBumpErrorsTerminalMappingAndTopPinSelection)
   odb::dbInst* bb = placeInst(bare_bump, "bb0", {70000, 70000});
   icewall_->assignBump(bb, net_e);
   EXPECT_EQ(block_->findBTerm("net_e"), nullptr);
+
+  // PAD-0034: BTerm creation fails when another net already owns a BTerm with
+  // the same name as net_dup.
+  odb::dbNet* net_owner = odb::dbNet::create(block_, "net_owner");
+  odb::dbBTerm::create(net_owner, "net_dup");
+  odb::dbNet* net_dup = odb::dbNet::create(block_, "net_dup");
+  odb::dbInst* bump_dup = placeInst(bump_master_, "bump_dup", {80000, 10000});
+  EXPECT_LOGGER_ERROR(icewall_->assignBump(bump_dup, net_dup), "PAD-0034");
 }
 
 TEST_F(ICeWallTest, MakeBTermPinsFromBumpsHappyPathAndAllSkipWarnings)
@@ -333,6 +348,28 @@ TEST_F(ICeWallTest, MakeBTermPinsFromBumpsHappyPathAndAllSkipWarnings)
       ->findITerm("PAD")
       ->connect(n_nogeom);
 
+  // 8) Single bump connected twice via 2 ITerms on the same net must NOT be
+  //    flagged as multiple bumps (PAD-0125) and receives a BPin cleanly.
+  odb::dbMaster* two_iterm_bump
+      = tst::makeMaster(lib_,
+                        "BUMP_2ITERM",
+                        2000,
+                        2000,
+                        {{.name = "P0",
+                          .io_type = odb::dbIoType::INOUT,
+                          .layer = m3_,
+                          .rect = {0, 0, 2000, 2000}},
+                         {.name = "P1",
+                          .io_type = odb::dbIoType::INOUT,
+                          .layer = m3_,
+                          .rect = {0, 0, 2000, 2000}}},
+                        odb::dbMasterType::COVER_BUMP);
+  odb::dbNet* n_2it = odb::dbNet::create(block_, "n_2it");
+  odb::dbBTerm* bt_2it = odb::dbBTerm::create(n_2it, "bt_2it");
+  odb::dbInst* b_2it = placeInst(two_iterm_bump, "b_2it", {60000, 20000});
+  b_2it->findITerm("P0")->connect(n_2it);
+  b_2it->findITerm("P1")->connect(n_2it);
+
   getLogger()->redirectStringBegin();
   icewall_->makeBTermPinsFromBumps(block_);
   const std::string log = getLogger()->redirectStringEnd();
@@ -340,6 +377,9 @@ TEST_F(ICeWallTest, MakeBTermPinsFromBumpsHappyPathAndAllSkipWarnings)
   ASSERT_EQ(bt_ok->getBPins().size(), 1);
   EXPECT_EQ(bt_ok->getBPins().begin()->getBBox(),
             odb::Rect(10000, 20000, 12000, 22000));
+  ASSERT_EQ(bt_2it->getBPins().size(), 1);
+  EXPECT_EQ(bt_2it->getBPins().begin()->getBBox(),
+            odb::Rect(60000, 20000, 62000, 22000));
   EXPECT_EQ(bt_existing->getBPins().size(), 1);
   EXPECT_TRUE(bt_vdd->getBPins().empty());
   EXPECT_TRUE(bt_nonet->getBPins().empty());
@@ -641,6 +681,12 @@ TEST_F(ICeWallTest, PlacePadsWidthOverflowStrategiesAndFallbacks)
   icewall_->placePads({n0, n1}, north, PlacementStrategy::PLACER);
   EXPECT_EQ(n0->getPlacementStatus(), odb::dbPlacementStatus::FIRM);
   EXPECT_EQ(n1->getPlacementStatus(), odb::dbPlacementStatus::FIRM);
+
+  // Empty instance list is a clean no-op across strategies.
+  odb::dbRow* east = icewall_->findRow("IO_EAST");
+  EXPECT_NO_THROW(icewall_->placePads({}, east, PlacementStrategy::UNIFORM));
+  EXPECT_NO_THROW(icewall_->placePads({}, east, PlacementStrategy::LINEAR));
+  EXPECT_NO_THROW(icewall_->placePads({}, east, PlacementStrategy::PLACER));
 }
 
 TEST_F(ICeWallTest, PlaceAndRemoveFillerGreedyOverlappingAndErrorPaths)
@@ -716,7 +762,8 @@ TEST_F(ICeWallTest, PlaceAndRemoveFillerGreedyOverlappingAndErrorPaths)
     }
   };
 
-  // 1) Gap of 13 sites cannot be filled with only fill_2 -> PAD-0030.
+  // 1) Empty filler list and gap of 13 sites with only fill_2 -> PAD-0030.
+  EXPECT_LOGGER_ERROR(icewall_->placeFiller({}, south), "PAD-0030");
   EXPECT_LOGGER_ERROR(icewall_->placeFiller({fill_2}, south), "PAD-0030");
   icewall_->removeFiller(south);
   EXPECT_EQ(count_fillers(south), 0);
@@ -906,6 +953,11 @@ TEST_F(ICeWallTest, PlaceTerminalsFiltersNonTopLayerErrorAndAllowFlag)
   ASSERT_NE(block_->findBTerm("n_ml"), nullptr);
   EXPECT_EQ(block_->findBTerm("n_ml")->getBPins().begin()->getBBox(),
             odb::Rect(61000, 4000, 63000, 6000));
+
+  // Empty iterms list is a clean no-op; empty connectByAbutment with no IO rows
+  // is also a clean no-op.
+  EXPECT_NO_THROW(icewall_->placeTerminals({}, false));
+  EXPECT_NO_THROW(icewall_->connectByAbutment());
 }
 
 TEST_F(ICeWallTest,
