@@ -961,6 +961,33 @@ TEST_F(RDLRouterTest, WidthDependentSpacingRuleDenseTracksAndAffirmativeRdlProp)
   EXPECT_EQ(default_wide.getPointObstruction({10000, 10000}),
             odb::Rect(5749, 5749, 14251, 14251));
 
+  // 1b) LEF 5.5 SPACINGTABLE PARALLELRUNLENGTH width-dependent spacing on M2:
+  //     flat spacing is 1000, PRL table requires 2500 for width > 2000.
+  m2_->initV55LengthIndex(1);
+  m2_->addV55LengthEntry(0);
+  m2_->initV55WidthIndex(2);
+  m2_->addV55WidthEntry(0);
+  m2_->addV55WidthEntry(2000);
+  m2_->initV55SpacingTable(2, 1);
+  m2_->addV55SpacingTableEntry(0, 0, 1000);
+  m2_->addV55SpacingTableEntry(1, 0, 2500);
+  ASSERT_EQ(m2_->getSpacing(2500), 2500);
+  RDLRouter prl_router(getLogger(),
+                       block_,
+                       m2_,
+                       nullptr,
+                       nullptr,
+                       empty_map,
+                       /*width=*/2500,
+                       /*spacing=*/0,
+                       false,
+                       false,
+                       2.0f,
+                       5);
+  // width_/2 + spacing_ + 1 = 1250 + 2500 + 1 = 3751.
+  EXPECT_EQ(prl_router.getPointObstruction({10000, 10000}),
+            odb::Rect(6249, 6249, 13751, 13751));
+
   // 2) Dense sub-pitch track grid filtering (step=500 from origin=0 when
   //    width=1000, spacing=1000 -> start=501, pitch=1999) + affirmative
   //    RDL_ROUTE=true property + PLACED/LOCKED statuses.
@@ -1091,12 +1118,15 @@ TEST_F(RDLRouterTest, TwoPortBumpRotatedInstancesAndAsymmetricViaEnclosure)
       = placeInst(pad_m2_off, "p_rot", {34000, 48000}, odb::dbOrientType::MX);
   p_rot->findITerm("PAD")->connect(n_rot);
 
-  // Rotated (R180) master OBS placed in between to force detour.
+  // Rotated (R180) master with both rect OBS and polygon OBS placed in between
+  // to force detour and verify rotated polygon OBS transformation.
   odb::dbMaster* rot_obs = odb::dbMaster::create(lib_, "ROT_OBS");
   rot_obs->setType(odb::dbMasterType::BLOCK);
   rot_obs->setWidth(4000);
   rot_obs->setHeight(4000);
-  odb::dbBox::create(rot_obs, m3_, 0, 0, 4000, 4000);
+  odb::dbBox::create(rot_obs, m3_, 0, 0, 4000, 2000);
+  odb::dbPolygon::create(
+      rot_obs, m3_, {{0, 2000}, {4000, 2000}, {3500, 4000}, {500, 4000}});
   rot_obs->setFrozen();
   placeInst(rot_obs, "obs_r180", {26000, 44000}, odb::dbOrientType::R180);
 
