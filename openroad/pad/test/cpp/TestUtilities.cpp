@@ -39,7 +39,8 @@ class UtilitiesTest : public PadTestFixture
   odb::dbTechLayer* m3_{nullptr};
 };
 
-TEST_F(UtilitiesTest, MakeSpecialMarksSignalNetItermsAndBtermsWithoutChangingType)
+TEST_F(UtilitiesTest,
+       MakeSpecialMarksSignalNetItermsAndBtermsWithoutChangingType)
 {
   odb::dbMaster* sig_master
       = makeTypedPinMaster("SIG_PAD", "PAD", odb::dbSigType::SIGNAL);
@@ -67,7 +68,8 @@ TEST_F(UtilitiesTest, MakeSpecialMarksSignalNetItermsAndBtermsWithoutChangingTyp
   EXPECT_EQ(bt->getSigType(), odb::dbSigType::SIGNAL);
 }
 
-TEST_F(UtilitiesTest, MakeSpecialPropagatesPowerSupplyTypeFromItermToNetAndBterms)
+TEST_F(UtilitiesTest,
+       MakeSpecialPropagatesPowerSupplyTypeFromItermToNetAndBterms)
 {
   odb::dbMaster* sig_master
       = makeTypedPinMaster("SIG_PAD", "PAD", odb::dbSigType::SIGNAL);

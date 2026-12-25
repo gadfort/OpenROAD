@@ -23,7 +23,8 @@ class RDLNetTest : public PadTestFixture
     PadTestFixture::SetUp();
     m3_ = metal(3);
     bump_master_ = makeBumpMaster("BUMP", m3_, {0, 0, 2000, 2000}, 2000, 2000);
-    pad_master_ = makePadMaster("PAD_CELL", m3_, {0, 0, 2000, 2000}, 2000, 2000);
+    pad_master_
+        = makePadMaster("PAD_CELL", m3_, {0, 0, 2000, 2000}, 2000, 2000);
     net_ = odb::dbNet::create(block_, "rdl_sig");
   }
 
@@ -74,7 +75,8 @@ TEST_F(RDLNetTest, EmptyNetInitialState)
   EXPECT_TRUE(rdl_net.getSegments().empty());
 }
 
-TEST_F(RDLNetTest, FinalizeSegmentsPopsOneForAllCoverAndKeepsWhenNonCoverPresent)
+TEST_F(RDLNetTest,
+       FinalizeSegmentsPopsOneForAllCoverAndKeepsWhenNonCoverPresent)
 {
   odb::dbITerm* b0 = makeConnectedInst(bump_master_, "b0", {0, 0});
   odb::dbITerm* b1 = makeConnectedInst(bump_master_, "b1", {4000, 0});
@@ -129,7 +131,8 @@ TEST_F(RDLNetTest, AggregateIsRoutedAndIsFailedAcrossSegments)
   EXPECT_FALSE(rdl_net.isRouted());
   EXPECT_TRUE(rdl_net.isFailed());
 
-  // Reset and route seg1 -> aggregate isRouted() becomes true, isFailed() false.
+  // Reset and route seg1 -> aggregate isRouted() becomes true, isFailed()
+  // false.
   seg1->resetRoute();
   RouteTarget t_b1 = makeTarget(b1);
   RouteTarget t_p1 = makeTarget(p1);
@@ -138,7 +141,8 @@ TEST_F(RDLNetTest, AggregateIsRoutedAndIsFailedAcrossSegments)
   EXPECT_FALSE(rdl_net.isFailed());
 }
 
-TEST_F(RDLNetTest, UpdateRouteTracksBidirectionalPairsAndNonCoverSourcesAndDests)
+TEST_F(RDLNetTest,
+       UpdateRouteTracksBidirectionalPairsAndNonCoverSourcesAndDests)
 {
   odb::dbITerm* b0 = makeConnectedInst(bump_master_, "b0", {0, 0});
   odb::dbITerm* p0 = makeConnectedInst(pad_master_, "p0", {4000, 0});

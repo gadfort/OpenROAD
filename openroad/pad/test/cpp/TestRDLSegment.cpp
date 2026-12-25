@@ -28,7 +28,8 @@ class RDLSegmentTest : public PadTestFixture
     m3_ = metal(3);
     m2_ = metal(2);
     bump_master_ = makeBumpMaster("BUMP", m3_, {0, 0, 2000, 2000}, 2000, 2000);
-    pad_master_ = makePadMaster("PAD_CELL", m3_, {0, 0, 2000, 2000}, 2000, 2000);
+    pad_master_
+        = makePadMaster("PAD_CELL", m3_, {0, 0, 2000, 2000}, 2000, 2000);
     net_ = odb::dbNet::create(block_, "sig0");
   }
 
@@ -52,20 +53,20 @@ class RDLSegmentTest : public PadTestFixture
 
 TEST_F(RDLSegmentTest, FiltersSameInstanceAndSortsNonCoverThenDistanceThenId)
 {
-  odb::dbMaster* two_pin_bump = tst::makeMaster(
-      lib_,
-      "BUMP_2PIN",
-      2000,
-      2000,
-      {{.name = "P0",
-        .io_type = odb::dbIoType::INOUT,
-        .layer = m3_,
-        .rect = {0, 0, 1000, 1000}},
-       {.name = "P1",
-        .io_type = odb::dbIoType::INOUT,
-        .layer = m3_,
-        .rect = {1000, 0, 2000, 1000}}},
-      odb::dbMasterType::COVER_BUMP);
+  odb::dbMaster* two_pin_bump
+      = tst::makeMaster(lib_,
+                        "BUMP_2PIN",
+                        2000,
+                        2000,
+                        {{.name = "P0",
+                          .io_type = odb::dbIoType::INOUT,
+                          .layer = m3_,
+                          .rect = {0, 0, 1000, 1000}},
+                         {.name = "P1",
+                          .io_type = odb::dbIoType::INOUT,
+                          .layer = m3_,
+                          .rect = {1000, 0, 2000, 1000}}},
+                        odb::dbMasterType::COVER_BUMP);
 
   odb::dbInst* src_inst = placeInst(two_pin_bump, "src_bump", {10000, 10000});
   odb::dbITerm* src = src_inst->findITerm("P0");
@@ -89,9 +90,10 @@ TEST_F(RDLSegmentTest, FiltersSameInstanceAndSortsNonCoverThenDistanceThenId)
       = makeConnectedInst(pad_master_, "p_far", {50000, 10000});
 
   RDLNet rdl_net(net_);
-  RDLSegment seg(&rdl_net,
-                 src,
-                 {far_bump, far_pad, same_inst_pin, eq_pad_b, near_bump, eq_pad_a});
+  RDLSegment seg(
+      &rdl_net,
+      src,
+      {far_bump, far_pad, same_inst_pin, eq_pad_b, near_bump, eq_pad_a});
 
   EXPECT_EQ(seg.getRDLNet(), &rdl_net);
   EXPECT_EQ(seg.getNet(), net_);
@@ -410,8 +412,8 @@ TEST_F(RDLSegmentTest, PreprocessSkipsWhenSourceOrAnyDestMissingLayer)
 
 TEST_F(RDLSegmentTest, PreprocessOverlappingShapesLocksHorizontalAndVertical)
 {
-  // Horizontal overlap: source [0,0]-[2000,2000], far dest [20000,0]-[22000,2000],
-  // overlapping dest [1000,0]-[3000,2000].
+  // Horizontal overlap: source [0,0]-[2000,2000], far dest
+  // [20000,0]-[22000,2000], overlapping dest [1000,0]-[3000,2000].
   odb::dbITerm* src = makeConnectedInst(bump_master_, "b_ov_h", {0, 0});
   odb::dbITerm* dst_far = makeConnectedInst(pad_master_, "p_far_h", {20000, 0});
   odb::dbITerm* dst_ov = makeConnectedInst(pad_master_, "p_ov_h", {1000, 0});
@@ -433,9 +435,12 @@ TEST_F(RDLSegmentTest, PreprocessOverlappingShapesLocksHorizontalAndVertical)
   seg_h.resetRoute();
   EXPECT_TRUE(seg_h.isRouted());
 
-  // Vertical overlap: source [10000,10000]-[12000,12000], dest [10000,11500]-[12000,13500].
-  odb::dbITerm* src_v = makeConnectedInst(bump_master_, "b_ov_v", {10000, 10000});
-  odb::dbITerm* dst_v = makeConnectedInst(pad_master_, "p_ov_v", {10000, 11500});
+  // Vertical overlap: source [10000,10000]-[12000,12000], dest
+  // [10000,11500]-[12000,13500].
+  odb::dbITerm* src_v
+      = makeConnectedInst(bump_master_, "b_ov_v", {10000, 10000});
+  odb::dbITerm* dst_v
+      = makeConnectedInst(pad_master_, "p_ov_v", {10000, 11500});
   RDLSegment seg_v(&rdl_net, src_v, {dst_v});
   seg_v.preprocess(m3_, getLogger());
   EXPECT_TRUE(seg_v.isRouted());
@@ -475,8 +480,10 @@ TEST_F(RDLSegmentTest, PreprocessCloseShapesCreatesStubWithinSpacingOnly)
   EXPECT_TRUE(seg_h.isRouted());
 
   // Vertical close at exact spacing boundary: gap == 1000 (<= spacing).
-  odb::dbITerm* src_v = makeConnectedInst(bump_master_, "b_close_v", {20000, 0});
-  odb::dbITerm* dst_v = makeConnectedInst(pad_master_, "p_close_v", {20000, 3000});
+  odb::dbITerm* src_v
+      = makeConnectedInst(bump_master_, "b_close_v", {20000, 0});
+  odb::dbITerm* dst_v
+      = makeConnectedInst(pad_master_, "p_close_v", {20000, 3000});
   RDLSegment seg_v(&rdl_net, src_v, {dst_v});
   seg_v.preprocess(m3_, getLogger());
   EXPECT_TRUE(seg_v.isRouted());
@@ -513,9 +520,8 @@ TEST_F(RDLSegmentTest, GeometryHelpersPointAndEdgeObstructions90And45)
   EXPECT_TRUE(RDLSegment::is45DegreeEdge({1000, 1000}, {0, 0}));         // SW
 
   // Positive slope (Oct::RIGHT), both point orderings.
-  for (const auto& [p0, p1] :
-       std::vector<std::pair<odb::Point, odb::Point>>{{{0, 0}, {2000, 2000}},
-                                                      {{2000, 2000}, {0, 0}}}) {
+  for (const auto& [p0, p1] : std::vector<std::pair<odb::Point, odb::Point>>{
+           {{0, 0}, {2000, 2000}}, {{2000, 2000}, {0, 0}}}) {
     const odb::Polygon right_obs = RDLSegment::getEdgeObstruction(p0, p1, 500);
     EXPECT_EQ(right_obs.getPoints().size(), 9);
     EXPECT_EQ(right_obs.getPoints().front(), right_obs.getPoints().back());
@@ -537,9 +543,8 @@ TEST_F(RDLSegmentTest, GeometryHelpersPointAndEdgeObstructions90And45)
   }
 
   // Negative slope (Oct::LEFT), both point orderings.
-  for (const auto& [p0, p1] :
-       std::vector<std::pair<odb::Point, odb::Point>>{{{0, 2000}, {2000, 0}},
-                                                      {{2000, 0}, {0, 2000}}}) {
+  for (const auto& [p0, p1] : std::vector<std::pair<odb::Point, odb::Point>>{
+           {{0, 2000}, {2000, 0}}, {{2000, 0}, {0, 2000}}}) {
     const odb::Polygon left_obs = RDLSegment::getEdgeObstruction(p0, p1, 500);
     EXPECT_EQ(left_obs.getPoints().size(), 9);
     EXPECT_EQ(left_obs.getPoints().front(), left_obs.getPoints().back());
@@ -585,8 +590,10 @@ TEST_F(RDLSegmentTest, IsIntersectingLine90And45Degree)
   EXPECT_TRUE(seg.isIntersecting(odb::Line({5000, 0}, {5000, 2000}), 500));
   EXPECT_TRUE(seg.isIntersecting(odb::Line({5500, 0}, {5500, 2000}), 500));
   EXPECT_FALSE(seg.isIntersecting(odb::Line({5501, 0}, {5501, 2000}), 500));
-  EXPECT_TRUE(seg.isIntersecting(odb::Line({8000, 11000}, {10000, 11000}), 500));
-  EXPECT_FALSE(seg.isIntersecting(odb::Line({8000, 12000}, {10000, 12000}), 500));
+  EXPECT_TRUE(
+      seg.isIntersecting(odb::Line({8000, 11000}, {10000, 11000}), 500));
+  EXPECT_FALSE(
+      seg.isIntersecting(odb::Line({8000, 12000}, {10000, 12000}), 500));
 
   // 45-degree diagonal lines: crossing a route vertex vs clear of all vertices.
   EXPECT_TRUE(seg.isIntersecting(odb::Line({8000, 6000}, {10000, 4000}), 500));
@@ -599,7 +606,8 @@ TEST_F(RDLSegmentTest, IsIntersectingPoint90And45DegreeRightAndLeft)
   odb::dbITerm* dst = makeConnectedInst(pad_master_, "p_pt", {10000, 10000});
   RDLNet rdl_net(net_);
 
-  // 1) Pure 90-degree L-shaped route: (1000, 1000) -> (5000, 1000) -> (5000, 9000).
+  // 1) Pure 90-degree L-shaped route: (1000, 1000) -> (5000, 1000) -> (5000,
+  // 9000).
   RDLSegment seg90(&rdl_net, src, {dst});
   EXPECT_FALSE(seg90.isIntersecting({5000, 1000}, 1000, 1000));  // unrouted
 
@@ -614,11 +622,14 @@ TEST_F(RDLSegmentTest, IsIntersectingPoint90And45DegreeRightAndLeft)
 
   // With width=1000, spacing=1000 -> sq_extect = 1000, so two point squares
   // intersect when |dx| <= 2000 and |dy| <= 2000.
-  EXPECT_FALSE(seg90.isIntersecting({50000, 50000}, 1000, 1000));  // outside bbox
-  EXPECT_TRUE(seg90.isIntersecting({5000, 1000}, 1000, 1000));     // at vertex
-  EXPECT_TRUE(seg90.isIntersecting({7000, 1000}, 1000, 1000));     // boundary hit
-  EXPECT_FALSE(seg90.isIntersecting({7001, 4000}, 1000, 1000));    // inside bbox, clear
-  EXPECT_FALSE(seg90.isIntersecting({1000, 8000}, 1000, 1000));    // inside bbox, clear
+  EXPECT_FALSE(
+      seg90.isIntersecting({50000, 50000}, 1000, 1000));        // outside bbox
+  EXPECT_TRUE(seg90.isIntersecting({5000, 1000}, 1000, 1000));  // at vertex
+  EXPECT_TRUE(seg90.isIntersecting({7000, 1000}, 1000, 1000));  // boundary hit
+  EXPECT_FALSE(
+      seg90.isIntersecting({7001, 4000}, 1000, 1000));  // inside bbox, clear
+  EXPECT_FALSE(
+      seg90.isIntersecting({1000, 8000}, 1000, 1000));  // inside bbox, clear
 
   // 2) 45-degree Oct::RIGHT route: (1000, 1000) -> (11000, 11000).
   RDLSegment seg45_r(&rdl_net, src, {dst});
@@ -645,10 +656,10 @@ TEST_F(RDLSegmentTest, IsIntersectingPoint90And45DegreeRightAndLeft)
   seg45_l.setRoute(vmap45_l, {0, 1}, {}, &s_t, &d_t, {}, {});
 
   // Diagonal centerline is x + y = 12000, band is |x + y - 12000| <= 3002.
-  EXPECT_TRUE(seg45_l.isIntersecting({6000, 6000}, 1000, 1000));    // diagonal
-  EXPECT_TRUE(seg45_l.isIntersecting({6000, 2998}, 1000, 1000));    // boundary
-  EXPECT_FALSE(seg45_l.isIntersecting({6000, 2997}, 1000, 1000));   // outside
-  EXPECT_FALSE(seg45_l.isIntersecting({1500, 1500}, 1000, 1000));   // corner
+  EXPECT_TRUE(seg45_l.isIntersecting({6000, 6000}, 1000, 1000));   // diagonal
+  EXPECT_TRUE(seg45_l.isIntersecting({6000, 2998}, 1000, 1000));   // boundary
+  EXPECT_FALSE(seg45_l.isIntersecting({6000, 2997}, 1000, 1000));  // outside
+  EXPECT_FALSE(seg45_l.isIntersecting({1500, 1500}, 1000, 1000));  // corner
 
   // 4) Mixed 90-degree + 45-degree route: verifies both checks cooperate.
   RDLSegment seg_mix(&rdl_net, src, {dst});
@@ -660,9 +671,12 @@ TEST_F(RDLSegmentTest, IsIntersectingPoint90And45DegreeRightAndLeft)
   };
   seg_mix.setRoute(vmap_mix, {0, 1, 2, 3}, {}, &s_t, &d_t, {}, {});
 
-  EXPECT_TRUE(seg_mix.isIntersecting({3000, 1000}, 1000, 1000));   // 90-deg vertex
-  EXPECT_TRUE(seg_mix.isIntersecting({6000, 4000}, 1000, 1000));   // 45-deg midpoint
-  EXPECT_FALSE(seg_mix.isIntersecting({2000, 9000}, 1000, 1000));  // clear inside bbox
+  EXPECT_TRUE(
+      seg_mix.isIntersecting({3000, 1000}, 1000, 1000));  // 90-deg vertex
+  EXPECT_TRUE(
+      seg_mix.isIntersecting({6000, 4000}, 1000, 1000));  // 45-deg midpoint
+  EXPECT_FALSE(
+      seg_mix.isIntersecting({2000, 9000}, 1000, 1000));  // clear inside bbox
 }
 
 TEST_F(RDLSegmentTest, IsIntersectingSegmentPriorityCyclingAndMarginScaling)
@@ -670,7 +684,8 @@ TEST_F(RDLSegmentTest, IsIntersectingSegmentPriorityCyclingAndMarginScaling)
   odb::dbITerm* b0 = makeConnectedInst(bump_master_, "b0", {0, 0});
   odb::dbITerm* p0 = makeConnectedInst(pad_master_, "p0", {10000, 0});
   odb::dbITerm* b1 = makeConnectedInst(bump_master_, "b1", {4000, 10000});
-  odb::dbITerm* p1_cross = makeConnectedInst(pad_master_, "p1_cross", {4000, 0});
+  odb::dbITerm* p1_cross
+      = makeConnectedInst(pad_master_, "p1_cross", {4000, 0});
   odb::dbITerm* p1_clear
       = makeConnectedInst(pad_master_, "p1_clear", {4000, 20000});
 
@@ -689,24 +704,29 @@ TEST_F(RDLSegmentTest, IsIntersectingSegmentPriorityCyclingAndMarginScaling)
   // p1_cross and p1_clear are equidistant from b1(5000, 11000), tie-broken by
   // ID so index 0 is p1_cross, index 1 is p1_clear.
   RDLSegment seg_cycle(&rdl_net, b1, {p1_cross, p1_clear});
-  EXPECT_TRUE(seg_cycle.isIntersecting(&routed_seg, 500));   // priority 0 -> cross
+  EXPECT_TRUE(
+      seg_cycle.isIntersecting(&routed_seg, 500));  // priority 0 -> cross
   seg_cycle.increasePriority();
-  EXPECT_FALSE(seg_cycle.isIntersecting(&routed_seg, 500));  // priority 1 -> clear
+  EXPECT_FALSE(
+      seg_cycle.isIntersecting(&routed_seg, 500));  // priority 1 -> clear
   seg_cycle.increasePriority();
-  EXPECT_TRUE(seg_cycle.isIntersecting(&routed_seg, 500));   // priority 2 -> wraps to cross
+  EXPECT_TRUE(seg_cycle.isIntersecting(&routed_seg,
+                                       500));  // priority 2 -> wraps to cross
 
   // Margin scaling: margin = (priority + 1) * extent.
   // Vertical line at x = 9750 passes 750 DBU from route point (9000, 5000):
   // misses at priority 0 (margin 500) and hits at priority 1 (margin 1000).
   odb::dbITerm* b_near = makeConnectedInst(bump_master_, "b_near", {8750, 0});
-  odb::dbITerm* p_near = makeConnectedInst(pad_master_, "p_near", {8750, 10000});
+  odb::dbITerm* p_near
+      = makeConnectedInst(pad_master_, "p_near", {8750, 10000});
   RDLSegment seg_margin(&rdl_net, b_near, {p_near});
   EXPECT_FALSE(seg_margin.isIntersecting(&routed_seg, 500));
   seg_margin.increasePriority();
   EXPECT_TRUE(seg_margin.isIntersecting(&routed_seg, 500));
 }
 
-TEST_F(RDLSegmentTest, ReportRoutePairsFormatsEmptySingleAndMultipleDestinations)
+TEST_F(RDLSegmentTest,
+       ReportRoutePairsFormatsEmptySingleAndMultipleDestinations)
 {
   odb::dbITerm* src = makeConnectedInst(bump_master_, "b_rep", {0, 0});
   odb::dbITerm* d0 = makeConnectedInst(pad_master_, "p_rep0", {2000, 0});
@@ -726,7 +746,8 @@ TEST_F(RDLSegmentTest, ReportRoutePairsFormatsEmptySingleAndMultipleDestinations
   RDLSegment seg_single(&rdl_net, src, {d0});
   EXPECT_EQ(capture(seg_single), "Route b_rep/PAD -> p_rep0/PAD\n");
 
-  // Input passed out of distance order; output must list sorted order with ", ".
+  // Input passed out of distance order; output must list sorted order with ",
+  // ".
   RDLSegment seg_multi(&rdl_net, src, {d1, d0});
   EXPECT_EQ(capture(seg_multi), "Route b_rep/PAD -> p_rep0/PAD, p_rep1/PAD\n");
 }
