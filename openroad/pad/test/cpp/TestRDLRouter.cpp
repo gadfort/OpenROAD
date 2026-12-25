@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026, The OpenROAD Authors
 
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -78,6 +80,69 @@ class RDLRouterTest : public PadTestFixture
       }
     }
     return count;
+  }
+
+  // Verifies physical DB shapes written for a routed net: special-net status,
+  // wire layer, IOWIRE shape type, wire width (orthogonal and 45-degree
+  // OCTILINEAR), exact tech vias and via XY coordinates, physical endpoint
+  // contact with source and destination pins, and zero overlap with forbidden
+  // obstruction rects.
+  void verifyRoutedNet(odb::dbNet* net,
+                       odb::dbTechLayer* expected_layer,
+                       int expected_width,
+                       odb::dbWireType expected_wire_type,
+                       const odb::Rect& src_pin_bbox,
+                       const odb::Rect& dst_pin_bbox,
+                       odb::dbTechVia* expected_via = nullptr,
+                       const std::set<odb::Point>& expected_via_xys = {},
+                       const std::vector<odb::Rect>& forbidden_obs = {},
+                       odb::dbSWire* ignore_swire = nullptr) const
+  {
+    EXPECT_TRUE(net->isSpecial());
+    bool touches_src = false;
+    bool touches_dst = false;
+    std::set<odb::Point> found_via_xys;
+    int wire_box_count = 0;
+
+    for (odb::dbSWire* sw : net->getSWires()) {
+      if (sw == ignore_swire) {
+        continue;
+      }
+      EXPECT_EQ(sw->getWireType(), expected_wire_type);
+      for (odb::dbSBox* box : sw->getWires()) {
+        EXPECT_EQ(box->getWireShapeType(), odb::dbWireShapeType::IOWIRE);
+        const odb::Rect shape = box->getBox();
+        if (shape.intersects(src_pin_bbox)) {
+          touches_src = true;
+        }
+        if (shape.intersects(dst_pin_bbox)) {
+          touches_dst = true;
+        }
+        if (box->isVia()) {
+          EXPECT_EQ(box->getTechVia(), expected_via);
+          found_via_xys.insert(box->getViaXY());
+        } else {
+          wire_box_count++;
+          EXPECT_EQ(box->getTechLayer(), expected_layer);
+          if (box->getDirection() == odb::dbSBox::OCTILINEAR) {
+            EXPECT_EQ(box->getOct().getWidth(), expected_width);
+          } else {
+            EXPECT_GE(std::min(shape.dx(), shape.dy()), expected_width);
+          }
+          for (const odb::Rect& obs : forbidden_obs) {
+            EXPECT_FALSE(shape.overlaps(obs))
+                << "Routed box " << shape << " overlaps obstruction " << obs;
+          }
+        }
+      }
+    }
+
+    EXPECT_GT(wire_box_count, 0);
+    EXPECT_TRUE(touches_src)
+        << "No routed shape on " << net->getName() << " touches source pin";
+    EXPECT_TRUE(touches_dst)
+        << "No routed shape on " << net->getName() << " touches dest pin";
+    EXPECT_EQ(found_via_xys, expected_via_xys);
   }
 
   odb::dbTechLayer* m2_{nullptr};
@@ -250,14 +315,21 @@ TEST_F(RDLRouterTest,
   EXPECT_TRUE(router.getRoutes()[0]->isRouted());
 
   // Old ROUTED SWire removed; keep_fixed + new FIXED SWire both present.
-  EXPECT_TRUE(net->isSpecial());
   EXPECT_EQ(net->getSWires().size(), 2);
-  for (odb::dbSWire* sw : net->getSWires()) {
-    EXPECT_EQ(sw->getWireType(), odb::dbWireType::FIXED);
-  }
-  // At least 1 box in keep_fixed + multiple orthogonal boxes for detoured
-  // route.
-  EXPECT_GT(countWireBoxes(net, odb::dbSBox::UNDEFINED, false), 2);
+  EXPECT_EQ(keep_fixed->getWireType(), odb::dbWireType::FIXED);
+  verifyRoutedNet(net,
+                  m3_,
+                  /*expected_width=*/1000,
+                  odb::dbWireType::FIXED,
+                  /*src_pin_bbox=*/{10000, 10000, 12000, 12000},
+                  /*dst_pin_bbox=*/{30800, 26800, 31200, 27200},
+                  /*expected_via=*/nullptr,
+                  /*expected_via_xys=*/{},
+                  /*forbidden_obs=*/
+                  {{18000, 6000, 20000, 18000},
+                   {22000, 22000, 24000, 34000},
+                   {14000, 12000, 16000, 18000}},
+                  /*ignore_swire=*/keep_fixed);
   EXPECT_EQ(countWireBoxes(net, odb::dbSBox::OCTILINEAR, true), 0);
 }
 
@@ -394,6 +466,24 @@ TEST_F(RDLRouterTest, Allow45RoutingWithOctagonalAndDiamondPolygonPins)
   EXPECT_GT(countWireBoxes(net45, odb::dbSBox::OCTILINEAR, true), 0);
   EXPECT_GT(countWireBoxes(net45_sw, odb::dbSBox::OCTILINEAR, true), 0);
   EXPECT_GT(countWireBoxes(net45_se, odb::dbSBox::OCTILINEAR, true), 0);
+  verifyRoutedNet(net45,
+                  rdl45,
+                  /*expected_width=*/10,
+                  odb::dbWireType::ROUTED,
+                  bi->getBBox()->getBox(),
+                  ri->getBBox()->getBox());
+  verifyRoutedNet(net45_sw,
+                  rdl45,
+                  /*expected_width=*/10,
+                  odb::dbWireType::ROUTED,
+                  bi_ne->getBBox()->getBox(),
+                  ri_sw->getBBox()->getBox());
+  verifyRoutedNet(net45_se,
+                  rdl45,
+                  /*expected_width=*/10,
+                  odb::dbWireType::ROUTED,
+                  bi_nw->getBBox()->getBox(),
+                  ri_se->getBBox()->getBox());
   EXPECT_FALSE(router.is45DegreeEdge({0, 0}, {1000, 0}));
   EXPECT_TRUE(router.is45DegreeEdge({0, 0}, {1000, 1000}));
   EXPECT_EQ(router.getPointObstruction({100, 100}),
@@ -440,7 +530,14 @@ TEST_F(RDLRouterTest, AccessViasForBothBumpAndPadOnLowerAndUpperLayers)
   router_m3.route({net_via});
 
   EXPECT_TRUE(router_m3.getFailedRoutes().empty());
-  EXPECT_EQ(countViaBoxes(net_via), 2);  // 1 bump via + 1 pad via
+  verifyRoutedNet(net_via,
+                  m3_,
+                  1000,
+                  odb::dbWireType::ROUTED,
+                  {10000, 10000, 12000, 12000},
+                  {30000, 10000, 32000, 12000},
+                  via23_,
+                  {{11000, 11000}, {31000, 11000}});
 
   // Case 2: Route on M2 with pins on M3 using VIA23 (tests topLayer != layer_).
   odb::dbNet* net_up = odb::dbNet::create(block_, "sig_via_up");
@@ -460,6 +557,15 @@ TEST_F(RDLRouterTest, AccessViasForBothBumpAndPadOnLowerAndUpperLayers)
                       2.0f,
                       5);
   router_m2.route({net_up});
+  EXPECT_TRUE(router_m2.getFailedRoutes().empty());
+  verifyRoutedNet(net_up,
+                  m2_,
+                  1000,
+                  odb::dbWireType::ROUTED,
+                  {10000, 30000, 12000, 32000},
+                  {30000, 30000, 32000, 32000},
+                  via23_,
+                  {{11000, 31000}, {31000, 31000}});
 
   // Case 3: Bump-to-bump on M2 using bump_accessvia_ (so target->terminal is
   // also a cover term in writeToDb).
@@ -480,7 +586,14 @@ TEST_F(RDLRouterTest, AccessViasForBothBumpAndPadOnLowerAndUpperLayers)
                        5);
   router_b2b.route({net_b2b});
   EXPECT_TRUE(router_b2b.getFailedRoutes().empty());
-  EXPECT_EQ(countViaBoxes(net_b2b), 2);
+  verifyRoutedNet(net_b2b,
+                  m3_,
+                  1000,
+                  odb::dbWireType::ROUTED,
+                  {10000, 50000, 12000, 52000},
+                  {30000, 50000, 32000, 52000},
+                  via23_,
+                  {{11000, 51000}, {31000, 51000}});
 }
 
 TEST_F(RDLRouterTest, ExplicitRoutingMapDontRouteDaisyChainAndPreprocessStubs)
@@ -532,6 +645,15 @@ TEST_F(RDLRouterTest, ExplicitRoutingMapDontRouteDaisyChainAndPreprocessStubs)
   EXPECT_TRUE(router.getFailedRoutes().empty());
   // n_map routed strictly 1 segment (b0 -> p_far; b_skip excluded by nullptr).
   EXPECT_EQ(n_map->getSWires().size(), 1);
+  verifyRoutedNet(n_map,
+                  m3_,
+                  1000,
+                  odb::dbWireType::ROUTED,
+                  {10000, 10000, 12000, 12000},
+                  {34000, 10000, 36000, 12000},
+                  nullptr,
+                  {},
+                  /*forbidden_obs=*/{{10000, 20000, 12000, 22000}});
   for (const auto& rdl_net : router.getRoutes()) {
     if (rdl_net->getNet() == n_map) {
       ASSERT_EQ(rdl_net->getSegments().size(), 1);
@@ -539,12 +661,28 @@ TEST_F(RDLRouterTest, ExplicitRoutingMapDontRouteDaisyChainAndPreprocessStubs)
       EXPECT_FALSE(rdl_net->isRouted(b_skip, p_far));
     }
   }
-  // n_daisy routed 2 segments (3 bumps -> N-1 = 2).
+  // n_daisy routed 2 segments (3 bumps -> N-1 = 2) on M3.
   EXPECT_EQ(n_daisy->getSWires().size(), 2);
+  verifyRoutedNet(n_daisy,
+                  m3_,
+                  1000,
+                  odb::dbWireType::ROUTED,
+                  {10000, 40000, 12000, 42000},
+                  {30000, 40000, 32000, 42000});
   // n_ov needed no wire shapes (overlapping pins).
   EXPECT_TRUE(n_ov->getSWires().empty());
-  // n_stub wrote the bridging stub SBox.
-  EXPECT_GE(countWireBoxes(n_stub, odb::dbSBox::UNDEFINED, false), 1);
+  // n_stub wrote the bridging stub SBox on M3 spanning x=32000..32500.
+  ASSERT_EQ(n_stub->getSWires().size(), 1);
+  odb::Rect stub_union;
+  stub_union.mergeInit();
+  for (odb::dbSBox* box : n_stub->getSWires().begin()->getWires()) {
+    EXPECT_FALSE(box->isVia());
+    EXPECT_EQ(box->getTechLayer(), m3_);
+    EXPECT_EQ(box->getWireShapeType(), odb::dbWireShapeType::IOWIRE);
+    stub_union.merge(box->getBox());
+  }
+  EXPECT_LE(stub_union.xMin(), 32000);
+  EXPECT_GE(stub_union.xMax(), 32500);
 }
 
 TEST_F(RDLRouterTest, RipupAndRerouteResolvesBlockedNetAndReportsFailures)
@@ -764,8 +902,15 @@ END LIBRARY
   router.route({net});
 
   EXPECT_TRUE(router.getFailedRoutes().empty());
-  EXPECT_EQ(countViaBoxes(net), 1);
   EXPECT_GT(countWireBoxes(net, odb::dbSBox::OCTILINEAR, true), 0);
+  verifyRoutedNet(net,
+                  rdl,
+                  /*expected_width=*/1000,
+                  odb::dbWireType::ROUTED,
+                  bi->getBBox()->getBox(),
+                  pi->findITerm("PAD")->getBBox(),
+                  pad_via,
+                  {{34000, 34000}});
 }
 
 TEST_F(RDLRouterTest, WidthDependentSpacingRuleDenseTracksAndAffirmativeRdlProp)
@@ -972,7 +1117,7 @@ TEST_F(RDLRouterTest, TwoPortBumpRotatedInstancesAndAsymmetricViaEnclosure)
 
   EXPECT_TRUE(router.getFailedRoutes().empty());
   // 2-port bump produced 2 targets and selected the closer right port
-  // (x=19000).
+  // (x=19000), with wire shapes on M3 connecting right port to pi_2p.
   ASSERT_EQ(router.getRoutingTargets().at(n_2p).at(bit_2p).size(), 2);
   for (const auto& rdl_net : router.getRoutes()) {
     if (rdl_net->getNet() == n_2p) {
@@ -981,8 +1126,26 @@ TEST_F(RDLRouterTest, TwoPortBumpRotatedInstancesAndAsymmetricViaEnclosure)
                 19000);
     }
   }
-  // Rotated pad on M2 received 1 asymmetric via at transformed pin center.
-  EXPECT_EQ(countViaBoxes(n_rot), 1);
+  verifyRoutedNet(n_2p,
+                  m3_,
+                  1000,
+                  odb::dbWireType::ROUTED,
+                  {18000, 10000, 20000, 12000},
+                  {32000, 10000, 34000, 12000});
+
+  // Rotated pad on M2 received 1 asym_via at exact MX-transformed pin center
+  // (35500, 46000) and wires on M3 avoiding the R180 OBS blocker.
+  const odb::Rect p_rot_pin = p_rot->findITerm("PAD")->getBBox();
+  verifyRoutedNet(
+      n_rot,
+      m3_,
+      1000,
+      odb::dbWireType::ROUTED,
+      b_rot->findITerm("PAD")->getBBox(),
+      p_rot_pin,
+      asym_via,
+      {p_rot_pin.center()},
+      /*forbidden_obs=*/{block_->findInst("obs_r180")->getBBox()->getBox()});
 }
 
 }  // namespace
