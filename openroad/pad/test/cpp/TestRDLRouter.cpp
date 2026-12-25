@@ -577,8 +577,6 @@ TEST_F(RDLRouterTest, RipupAndRerouteResolvesBlockedNetAndReportsFailures)
   connectNewInst(bump_m3_, "bl", {20000, 8000}, n_long);
   connectNewInst(pad_m3_, "pl", {20000, 26000}, n_long);
 
-  getLogger()->setDebugLevel(utl::PAD, "RouterPairs", 1);
-  getLogger()->redirectStringBegin();
   odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
   RDLRouter ok_router(getLogger(),
                       block_,
@@ -593,9 +591,18 @@ TEST_F(RDLRouterTest, RipupAndRerouteResolvesBlockedNetAndReportsFailures)
                       2.0f,
                       10);
   ok_router.route({n_short, n_long});
-  const std::string ripup_log = getLogger()->redirectStringEnd();
   EXPECT_TRUE(ok_router.getFailedRoutes().empty());
-  EXPECT_NE(ripup_log.find("iteration 2"), std::string::npos);
+  // Verify ripup-and-reroute actually occurred: n_long failed on iteration 1,
+  // had its priority incremented, and succeeded after ripping up n_short.
+  bool n_long_escalated = false;
+  for (const auto& rdl_net : ok_router.getRoutes()) {
+    if (rdl_net->getNet() == n_long) {
+      ASSERT_EQ(rdl_net->getSegments().size(), 1);
+      EXPECT_GE(rdl_net->getSegments()[0]->getPriority(), 1);
+      n_long_escalated = true;
+    }
+  }
+  EXPECT_TRUE(n_long_escalated);
 
   // Unroutable net with 6 destinations (> max_print_length=5) boxed off by a
   // solid obstruction wall -> exercises reportFailedRoutes truncation +

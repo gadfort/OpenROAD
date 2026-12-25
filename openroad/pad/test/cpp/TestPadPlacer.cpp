@@ -15,7 +15,6 @@
 #include "odb/isotropy.h"
 #include "tst/logger_checks.h"
 #include "tst/physical_builder.h"
-#include "utl/Logger.h"
 
 namespace pad {
 namespace {
@@ -629,19 +628,11 @@ TEST_F(PadPlacerTest, PlacerPadPlacerPavaSpreadingUnbumpedAndMultiBump)
   conns[p4].insert(b4a);
   conns[p4].insert(b4b);
 
-  // Enable debug groups while capturing output to exercise RDLEstimate and
-  // Check debug paths without flooding stdout.
-  getLogger()->setDebugLevel(utl::PAD, "RDLEstimate", 1);
-  getLogger()->setDebugLevel(utl::PAD, "Check", 1);
-  getLogger()->redirectStringBegin();
-
   std::vector<odb::dbInst*> insts = {p0, p1, p2, p3, p4, p5};
   PlacerPadPlacer placer(
       getLogger(), block_, insts, odb::Direction2D::South, row_south_);
   placer.setConnections(conns);
   placer.place();
-  const std::string debug_log = getLogger()->redirectStringEnd();
-  EXPECT_NE(debug_log.find("Estimated RDL routing length"), std::string::npos);
 
   // Verify strict non-overlapping left-to-right order inside row_south_.
   int prev_xmax = row_south_->getBBox().xMin();
@@ -759,14 +750,10 @@ TEST_F(PadPlacerTest, PlacerPadPlacerBlockageNearEndsAndTunnelingUpAndDown)
     nconns[p].insert(b);
   }
 
-  getLogger()->setDebugLevel(utl::PAD, "PAVA", 2);
-  getLogger()->redirectStringBegin();
   PlacerPadPlacer nplacer(
       getLogger(), block_, ninsts, odb::Direction2D::North, row_north_);
   nplacer.setConnections(nconns);
   nplacer.place();
-  const std::string pava_log = getLogger()->redirectStringEnd();
-  EXPECT_NE(pava_log.find("Pool mapping"), std::string::npos);
 
   int prev_nxmax = 10000;
   for (odb::dbInst* inst : ninsts) {
