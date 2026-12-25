@@ -874,5 +874,129 @@ TEST_F(PadPlacerTest, PlacerPadPlacerFailsWhenRowFullyBlocked)
   EXPECT_LOGGER_ERROR(placer.place(), "PAD-0047");
 }
 
+TEST_F(PadPlacerTest, NonZeroMasterOriginAndPlacementStatusObstructions)
+{
+  // Master with non-zero LEF ORIGIN (-1000, -2000) has placement boundary
+  // [1000, 2000] - [5000, 12000] (still 4000 x 10000).
+  odb::dbMaster* origin_pad = odb::dbMaster::create(lib_, "ORIGIN_PAD");
+  origin_pad->setType(odb::dbMasterType::PAD);
+  origin_pad->setWidth(4000);
+  origin_pad->setHeight(10000);
+  origin_pad->setOrigin(-1000, -2000);
+  odb::dbMTerm* mt = odb::dbMTerm::create(
+      origin_pad, "PAD", odb::dbIoType::INOUT, odb::dbSigType::SIGNAL);
+  odb::dbMPin* mp = odb::dbMPin::create(mt);
+  odb::dbBox::create(mp, m3_, 2000, 4000, 4000, 6000);
+  origin_pad->setFrozen();
+
+  odb::dbInst* p_orig = createUnplacedPad(origin_pad, "p_orig");
+  SingleInstPadPlacer south(
+      getLogger(), block_, odb::Direction2D::South, row_south_);
+  south.place(p_orig, 20000, odb::dbOrientType::R0);
+  EXPECT_EQ(p_orig->getPlacementStatus(), odb::dbPlacementStatus::FIRM);
+  EXPECT_EQ(p_orig->getBBox()->getBox(), odb::Rect(20000, 0, 24000, 10000));
+
+  // Placement status checks in populateObstructions:
+  // - PLACED (not fixed) is ignored as an obstruction.
+  // - LOCKED and COVER are fixed and MUST act as obstructions.
+  placeInst(pad_master_,
+            "placed_only",
+            {30000, 0},
+            odb::dbOrientType::R0,
+            odb::dbPlacementStatus::PLACED);
+  placeInst(pad_master_,
+            "locked_inst",
+            {40000, 0},
+            odb::dbOrientType::R0,
+            odb::dbPlacementStatus::LOCKED);
+  placeInst(pad_master_,
+            "cover_status_inst",
+            {50000, 0},
+            odb::dbOrientType::R0,
+            odb::dbPlacementStatus::COVER);
+
+  odb::dbInst* c_over_placed = placeInst(pad_master_,
+                                         "c_placed",
+                                         {30000, 0},
+                                         odb::dbOrientType::R0,
+                                         odb::dbPlacementStatus::PLACED);
+  odb::dbInst* c_over_locked = placeInst(pad_master_,
+                                         "c_locked",
+                                         {40000, 0},
+                                         odb::dbOrientType::R0,
+                                         odb::dbPlacementStatus::PLACED);
+  odb::dbInst* c_over_cover = placeInst(pad_master_,
+                                        "c_cover",
+                                        {50000, 0},
+                                        odb::dbOrientType::R0,
+                                        odb::dbPlacementStatus::PLACED);
+
+  CheckerOnlyPadPlacer checker(getLogger(),
+                               block_,
+                               row_south_,
+                               {c_over_placed, c_over_locked, c_over_cover});
+  EXPECT_TRUE(checker.check(c_over_placed));
+  EXPECT_FALSE(checker.check(c_over_locked));
+  EXPECT_FALSE(checker.check(c_over_cover));
+}
+
+TEST_F(PadPlacerTest, RotatedOverlapPolygonsOnNorthWestAndEastRows)
+{
+  // L-shaped master (10000x10000): solid left stem [0,0]-[5000,10000] and top
+  // bar [0,5000]-[10000,10000], leaving notch at [5000,0]-[10000,5000].
+  odb::dbMaster* l_master
+      = makeMasterWithOverlap("ROT_L_PAD",
+                              10000,
+                              10000,
+                              {{0, 0, 5000, 10000}, {0, 5000, 10000, 10000}});
+  odb::dbMaster* probe
+      = makePadMaster("PROBE_4x4", m3_, {0, 0, 1000, 1000}, 4000, 4000);
+
+  // North row (MX): local y flips, so notch moves to top-right
+  // [25000, 95000]-[30000, 100000] and solid bar sits at y=[90000, 95000].
+  odb::dbInst* l_north = odb::dbInst::create(block_, l_master, "l_north");
+  l_north->setOrient(odb::dbOrientType::MX);
+  l_north->setLocation(20000, 90000);
+  l_north->setPlacementStatus(odb::dbPlacementStatus::FIRM);
+
+  odb::dbInst* n_clear = placeInst(probe,
+                                   "n_clear",
+                                   {26000, 96000},
+                                   odb::dbOrientType::R0,
+                                   odb::dbPlacementStatus::PLACED);
+  odb::dbInst* n_hit = placeInst(probe,
+                                 "n_hit",
+                                 {26000, 90000},
+                                 odb::dbOrientType::R0,
+                                 odb::dbPlacementStatus::PLACED);
+  CheckerOnlyPadPlacer check_n(
+      getLogger(), block_, row_north_, {n_clear, n_hit});
+  EXPECT_TRUE(check_n.check(n_clear));
+  EXPECT_FALSE(check_n.check(n_hit));
+
+  // East row (R90): (x, y) -> (-y, x), shifted to [90000, 20000]-[100000,
+  // 30000]: local notch [5000..10000, 0..5000] maps to x=[95000..100000],
+  // y=[25000..30000].
+  odb::dbInst* l_east = odb::dbInst::create(block_, l_master, "l_east");
+  l_east->setOrient(odb::dbOrientType::R90);
+  l_east->setLocation(90000, 20000);
+  l_east->setPlacementStatus(odb::dbPlacementStatus::FIRM);
+
+  odb::dbInst* e_clear = placeInst(probe,
+                                   "e_clear",
+                                   {96000, 26000},
+                                   odb::dbOrientType::R0,
+                                   odb::dbPlacementStatus::PLACED);
+  odb::dbInst* e_hit = placeInst(probe,
+                                 "e_hit",
+                                 {90000, 26000},
+                                 odb::dbOrientType::R0,
+                                 odb::dbPlacementStatus::PLACED);
+  CheckerOnlyPadPlacer check_e(
+      getLogger(), block_, row_east_, {e_clear, e_hit});
+  EXPECT_TRUE(check_e.check(e_clear));
+  EXPECT_FALSE(check_e.check(e_hit));
+}
+
 }  // namespace
 }  // namespace pad
