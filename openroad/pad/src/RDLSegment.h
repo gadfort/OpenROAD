@@ -123,8 +123,8 @@ class RDLSegment
   std::vector<GridGraphVertex> route_vertex_;
   std::vector<odb::Point> route_pts_;
   std::vector<RDLRouter::GridEdge> route_edges_;
-  const RouteTarget* route_source_;
-  const RouteTarget* route_dest_;
+  const RouteTarget* route_source_{nullptr};
+  const RouteTarget* route_dest_{nullptr};
   odb::PtrSet<odb::dbITerm> routed_terminals_;
   std::set<odb::Rect> stubs_;
   odb::Rect bbox_;

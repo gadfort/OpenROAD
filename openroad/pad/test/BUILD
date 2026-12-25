@@ -1,3 +1,5 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("//bazel:man_tcl_checker.bzl", "man_tcl_check_test")
 
 # SPDX-License-Identifier: BSD-3-Clause
@@ -240,4 +242,30 @@ readme_msgs_check_test(
         "//openroad/pad:messages_txt",
     ],
     visibility = ["//visibility:public"],
+)
+
+cc_library(
+    name = "pad_test_fixture",
+    testonly = True,
+    hdrs = ["cpp/PadTestFixture.h"],
+    deps = [
+        "//openroad/odb/src/db",
+        "//openroad/tst:db_fixture",
+        "//openroad/tst:physical_builder",
+        "//openroad/utl",
+    ],
+)
+
+cc_test(
+    name = "TestRDLSegment",
+    size = "small",
+    srcs = ["cpp/TestRDLSegment.cpp"],
+    deps = [
+        ":pad_test_fixture",
+        "//openroad/odb/src/db",
+        "//openroad/pad:pad_internal",
+        "@boost.geometry",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
 )

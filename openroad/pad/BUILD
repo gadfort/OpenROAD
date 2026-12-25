@@ -45,6 +45,29 @@ cc_library(
     ],
 )
 
+# The private engine headers, for the unit tests in test/cpp.
+cc_library(
+    name = "pad_internal",
+    testonly = True,
+    hdrs = [
+        "src/PadPlacer.h",
+        "src/RDLNet.h",
+        "src/RDLRouter.h",
+        "src/RDLSegment.h",
+        "src/Utilities.h",
+    ],
+    strip_include_prefix = "src",
+    visibility = ["//openroad/pad/test:__pkg__"],
+    deps = [
+        ":pad",
+        "//openroad/odb/src/db",
+        "//openroad/utl",
+        "//openroad/web:core",
+        "@boost.geometry",
+        "@boost.graph",
+    ],
+)
+
 cc_library(
     name = "ui",
     srcs = [
