@@ -271,6 +271,22 @@ cc_test(
 )
 
 cc_test(
+    name = "TestICeWall",
+    size = "small",
+    srcs = ["cpp/TestICeWall.cpp"],
+    deps = [
+        ":pad_test_fixture",
+        "//openroad/odb/src/db",
+        "//openroad/pad",
+        "//openroad/tst:db_fixture",
+        "//openroad/tst:physical_builder",
+        "//openroad/utl",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "TestPadPlacer",
     size = "small",
     srcs = ["cpp/TestPadPlacer.cpp"],
