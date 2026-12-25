@@ -247,18 +247,18 @@ TEST_F(ICeWallTest, AssignBumpErrorsTerminalMappingAndTopPinSelection)
   multi_bump->setType(odb::dbMasterType::COVER_BUMP);
   multi_bump->setWidth(4000);
   multi_bump->setHeight(4000);
-  odb::dbMTerm* mt = odb::dbMTerm::create(
+  odb::dbMTerm* multi_mterm = odb::dbMTerm::create(
       multi_bump, "PAD", odb::dbIoType::INOUT, odb::dbSigType::SIGNAL);
-  odb::dbMPin* mp = odb::dbMPin::create(mt);
-  odb::dbBox::create(mp, m3_, 0, 0, 1000, 1000);        // off-center
-  odb::dbBox::create(mp, m3_, 1500, 1500, 2500, 2500);  // covers center
-  odb::dbBox::create(mp, via(1), 2000, 2000);           // null techLayer box
-  odb::dbBox::create(mp, m1_, 0, 0, 4000, 4000);        // visited first
+  odb::dbMPin* multi_mpin = odb::dbMPin::create(multi_mterm);
+  odb::dbBox::create(multi_mpin, m3_, 0, 0, 1000, 1000);        // off-center
+  odb::dbBox::create(multi_mpin, m3_, 1500, 1500, 2500, 2500);  // center
+  odb::dbBox::create(multi_mpin, via(1), 2000, 2000);           // null layer
+  odb::dbBox::create(multi_mpin, m1_, 0, 0, 4000, 4000);        // visited first
   multi_bump->setFrozen();
 
   odb::dbNet* net_c = odb::dbNet::create(block_, "net_c");
-  odb::dbInst* mb_inst = placeInst(multi_bump, "mb0", {50000, 50000});
-  icewall_->assignBump(mb_inst, net_c);
+  odb::dbInst* multi_inst = placeInst(multi_bump, "mb0", {50000, 50000});
+  icewall_->assignBump(multi_inst, net_c);
   odb::dbBTerm* bt_c = block_->findBTerm("net_c");
   ASSERT_NE(bt_c, nullptr);
   EXPECT_EQ(bt_c->getBPins().begin()->getBBox(),
@@ -269,16 +269,17 @@ TEST_F(ICeWallTest, AssignBumpErrorsTerminalMappingAndTopPinSelection)
   odb::dbMaster* off_center_bump
       = makeBumpMaster("OFF_CENTER_BUMP", m3_, {0, 0, 500, 500}, 4000, 4000);
   odb::dbNet* net_d = odb::dbNet::create(block_, "net_d");
-  odb::dbInst* ocb = placeInst(off_center_bump, "ocb0", {60000, 60000});
-  icewall_->assignBump(ocb, net_d);
+  odb::dbInst* off_center_inst
+      = placeInst(off_center_bump, "ocb0", {60000, 60000});
+  icewall_->assignBump(off_center_inst, net_d);
   EXPECT_EQ(block_->findBTerm("net_d")->getBPins().begin()->getBBox(),
             odb::Rect(60000, 60000, 60500, 60500));
 
   odb::dbMaster* bare_bump = tst::makeMaster(
       lib_, "BARE_BUMP", 2000, 2000, {}, odb::dbMasterType::COVER_BUMP);
   odb::dbNet* net_e = odb::dbNet::create(block_, "net_e");
-  odb::dbInst* bb = placeInst(bare_bump, "bb0", {70000, 70000});
-  icewall_->assignBump(bb, net_e);
+  odb::dbInst* bare_inst = placeInst(bare_bump, "bb0", {70000, 70000});
+  icewall_->assignBump(bare_inst, net_e);
   EXPECT_EQ(block_->findBTerm("net_e"), nullptr);
 
   // PAD-0034: BTerm creation fails when another net already owns a BTerm with
@@ -400,11 +401,11 @@ TEST_F(ICeWallTest, FakeSiteIORowsDifferentSitesRotationsRingIndexAndRemove)
   icewall_->makeFakeSite("FAKE_B", 3000, 8000);
   odb::dbLib* fake_lib = getDb()->findLib("FAKE_IO");
   ASSERT_NE(fake_lib, nullptr);
-  odb::dbSite* fa = fake_lib->findSite("FAKE_A");
-  ASSERT_NE(fa, nullptr);
-  EXPECT_EQ(fa->getWidth(), 2000);
-  EXPECT_EQ(fa->getHeight(), 8000);
-  EXPECT_EQ(fa->getClass(), odb::dbSiteClass::PAD);
+  odb::dbSite* fake_a = fake_lib->findSite("FAKE_A");
+  ASSERT_NE(fake_a, nullptr);
+  EXPECT_EQ(fake_a->getWidth(), 2000);
+  EXPECT_EQ(fake_a->getHeight(), 8000);
+  EXPECT_EQ(fake_a->getClass(), odb::dbSiteClass::PAD);
   EXPECT_NE(fake_lib->findSite("FAKE_B"), nullptr);
 
   // Null site guards: PAD-0014, PAD-0015, PAD-0016.
@@ -684,9 +685,11 @@ TEST_F(ICeWallTest, PlacePadsWidthOverflowStrategiesAndFallbacks)
 
   // Empty instance list is a clean no-op across strategies.
   odb::dbRow* east = icewall_->findRow("IO_EAST");
-  EXPECT_NO_THROW(icewall_->placePads({}, east, PlacementStrategy::UNIFORM));
-  EXPECT_NO_THROW(icewall_->placePads({}, east, PlacementStrategy::LINEAR));
-  EXPECT_NO_THROW(icewall_->placePads({}, east, PlacementStrategy::PLACER));
+  const size_t inst_count_before = block_->getInsts().size();
+  icewall_->placePads({}, east, PlacementStrategy::UNIFORM);
+  icewall_->placePads({}, east, PlacementStrategy::LINEAR);
+  icewall_->placePads({}, east, PlacementStrategy::PLACER);
+  EXPECT_EQ(block_->getInsts().size(), inst_count_before);
 }
 
 TEST_F(ICeWallTest, PlaceAndRemoveFillerGreedyOverlappingAndErrorPaths)
@@ -798,11 +801,12 @@ TEST_F(ICeWallTest, PlaceAndRemoveFillerGreedyOverlappingAndErrorPaths)
   // 4) Non-site-aligned pad creating a gap not divisible by site_width (1000)
   //    triggers PAD-0026.
   odb::dbRow* east = icewall_->findRow("IO_EAST");
-  odb::dbInst* mis = odb::dbInst::create(block_, pad_master_, "misaligned");
-  mis->setOrient(odb::dbOrientType::R90);
-  mis->setLocation(90000, 10500);
-  mis->setPlacementStatus(odb::dbPlacementStatus::FIRM);
-  ASSERT_EQ(mis->getBBox()->yMin(), 10500);
+  odb::dbInst* misaligned
+      = odb::dbInst::create(block_, pad_master_, "misaligned");
+  misaligned->setOrient(odb::dbOrientType::R90);
+  misaligned->setLocation(90000, 10500);
+  misaligned->setPlacementStatus(odb::dbPlacementStatus::FIRM);
+  ASSERT_EQ(misaligned->getBBox()->yMin(), 10500);
   EXPECT_LOGGER_ERROR(icewall_->placeFiller({fill_1}, east), "PAD-0026");
 }
 
@@ -824,16 +828,19 @@ TEST_F(ICeWallTest, PlaceBondPadsErrorsTransformAndConnection)
                         odb::dbMasterType::COVER);
   EXPECT_LOGGER_ERROR(icewall_->placeBondPads(no_route_bond, {}), "PAD-0032");
 
-  // Valid COVER bondpad with M2 + M3 pins (picks highest routing layer M3).
-  odb::dbMaster* bond = tst::makeMaster(lib_,
-                                        "BONDPAD",
-                                        2000,
-                                        2000,
-                                        {{.name = "BP",
-                                          .io_type = odb::dbIoType::INOUT,
-                                          .layer = m3_,
-                                          .rect = {0, 0, 2000, 2000}}},
-                                        odb::dbMasterType::COVER);
+  // Valid COVER bondpad with M3 and M2 pins (M3 added before M2 so reverse box
+  // iteration visits M2 first and upgrades bond_layer to M3) plus a via box.
+  odb::dbMaster* bond = odb::dbMaster::create(lib_, "BONDPAD");
+  bond->setType(odb::dbMasterType::COVER);
+  bond->setWidth(2000);
+  bond->setHeight(2000);
+  odb::dbMTerm* bond_mterm = odb::dbMTerm::create(
+      bond, "BP", odb::dbIoType::INOUT, odb::dbSigType::SIGNAL);
+  odb::dbMPin* bond_mpin = odb::dbMPin::create(bond_mterm);
+  odb::dbBox::create(bond_mpin, m3_, 0, 0, 2000, 2000);
+  odb::dbBox::create(bond_mpin, via(2), 1000, 1000);
+  odb::dbBox::create(bond_mpin, m2_, 200, 200, 1800, 1800);
+  bond->setFrozen();
 
   odb::dbNet* sig = odb::dbNet::create(block_, "bond_sig");
   odb::dbInst* fixed_pad = placeInst(pad_master_, "p_fix", {20000, 0});
@@ -939,12 +946,12 @@ TEST_F(ICeWallTest, PlaceTerminalsFiltersNonTopLayerErrorAndAllowFlag)
   ml_pad->setType(odb::dbMasterType::PAD);
   ml_pad->setWidth(4000);
   ml_pad->setHeight(10000);
-  odb::dbMTerm* ml_mt = odb::dbMTerm::create(
+  odb::dbMTerm* multilayer_mterm = odb::dbMTerm::create(
       ml_pad, "PAD", odb::dbIoType::INOUT, odb::dbSigType::SIGNAL);
-  odb::dbMPin* ml_mp = odb::dbMPin::create(ml_mt);
-  odb::dbBox::create(ml_mp, m1_, 0, 0, 1000, 1000);
-  odb::dbBox::create(ml_mp, via(1), 1000, 1000);
-  odb::dbBox::create(ml_mp, m3_, 1000, 4000, 3000, 6000);
+  odb::dbMPin* multilayer_mpin = odb::dbMPin::create(multilayer_mterm);
+  odb::dbBox::create(multilayer_mpin, m1_, 0, 0, 1000, 1000);
+  odb::dbBox::create(multilayer_mpin, via(1), 1000, 1000);
+  odb::dbBox::create(multilayer_mpin, m3_, 1000, 4000, 3000, 6000);
   ml_pad->setFrozen();
   odb::dbNet* n_ml = odb::dbNet::create(block_, "n_ml");
   odb::dbInst* i_ml = placeInst(ml_pad, "i_ml", {60000, 0});
@@ -954,10 +961,13 @@ TEST_F(ICeWallTest, PlaceTerminalsFiltersNonTopLayerErrorAndAllowFlag)
   EXPECT_EQ(block_->findBTerm("n_ml")->getBPins().begin()->getBBox(),
             odb::Rect(61000, 4000, 63000, 6000));
 
-  // Empty iterms list is a clean no-op; empty connectByAbutment with no IO rows
-  // is also a clean no-op.
-  EXPECT_NO_THROW(icewall_->placeTerminals({}, false));
-  EXPECT_NO_THROW(icewall_->connectByAbutment());
+  // Empty iterms list and connectByAbutment with no IO rows leave DB unchanged.
+  const size_t bterm_count_before = block_->getBTerms().size();
+  const size_t net_count_before = block_->getNets().size();
+  icewall_->placeTerminals({}, false);
+  icewall_->connectByAbutment();
+  EXPECT_EQ(block_->getBTerms().size(), bterm_count_before);
+  EXPECT_EQ(block_->getNets().size(), net_count_before);
 }
 
 TEST_F(ICeWallTest,
@@ -1211,11 +1221,11 @@ TEST_F(ICeWallTest, MasterTypeSubtypesCoverCrossRejectionMultiPortAndSigTypes)
   two_port_bump->setType(odb::dbMasterType::COVER_BUMP);
   two_port_bump->setWidth(2000);
   two_port_bump->setHeight(2000);
-  odb::dbMTerm* tpmt = odb::dbMTerm::create(
+  odb::dbMTerm* two_port_mterm = odb::dbMTerm::create(
       two_port_bump, "PAD", odb::dbIoType::INOUT, odb::dbSigType::SIGNAL);
-  odb::dbMPin* port_m1 = odb::dbMPin::create(tpmt);
+  odb::dbMPin* port_m1 = odb::dbMPin::create(two_port_mterm);
   odb::dbBox::create(port_m1, m1_, 0, 0, 2000, 2000);
-  odb::dbMPin* port_m3 = odb::dbMPin::create(tpmt);
+  odb::dbMPin* port_m3 = odb::dbMPin::create(two_port_mterm);
   odb::dbBox::create(port_m3, m3_, 400, 400, 1600, 1600);
   two_port_bump->setFrozen();
 
@@ -1273,10 +1283,11 @@ TEST_F(ICeWallTest, MasterTypeSubtypesCoverCrossRejectionMultiPortAndSigTypes)
   mp_abut->setType(odb::dbMasterType::PAD);
   mp_abut->setWidth(4000);
   mp_abut->setHeight(10000);
-  odb::dbMTerm* amt = odb::dbMTerm::create(
+  odb::dbMTerm* abut_mterm = odb::dbMTerm::create(
       mp_abut, "BUS", odb::dbIoType::INOUT, odb::dbSigType::SIGNAL);
-  odb::dbBox::create(odb::dbMPin::create(amt), m2_, 0, 1000, 500, 2000);
-  odb::dbBox::create(odb::dbMPin::create(amt), m2_, 3500, 1000, 4000, 2000);
+  odb::dbBox::create(odb::dbMPin::create(abut_mterm), m2_, 0, 1000, 500, 2000);
+  odb::dbBox::create(
+      odb::dbMPin::create(abut_mterm), m2_, 3500, 1000, 4000, 2000);
   mp_abut->setFrozen();
 
   odb::dbRow* south = icewall_->findRow("IO_SOUTH");

@@ -330,22 +330,21 @@ TEST_F(PadPlacerTest, CheckerOnlyOverlapOutlinePolygonsAllFourCombinations)
   //    plain_small touching L's solid stem -> ILLEGAL!
   odb::dbInst* cand_hit_l = placeInst(plain_small, "hit_l", {22000, 0});
 
-  // 2) check_poly && inst_poly: single_ov_master at (20000, 0) fills ONLY L's
-  //    notch ([25000,0]-[30000,5000]) -> Wait: polygons touch along edge
-  //    x=25000 so shift to (21000, 0) so its OVERLAP is [26000,0]-[31000,5000]
-  //    (strictly disjoint from L's polygon while bboxes overlap!) -> LEGAL!
+  // 2) check_poly && inst_poly: single_ov_master at (21000, 0) places its
+  //    OVERLAP rect at [26000,0]-[31000,4000], strictly disjoint from L's
+  //    polygon while their bboxes overlap -> LEGAL!
   odb::dbInst* cand_interlock
       = placeInst(single_ov_master, "interlock", {21000, 0});
-  //    single_ov_master at (16000, 0) has OVERLAP [21000,0]-[26000,5000] which
-  //    intersects L's stem [20000,0]-[25000,10000] -> ILLEGAL!
+  //    single_ov_master at (16000, 0) places its OVERLAP rect at
+  //    [21000,0]-[26000,4000], intersecting L's stem [20000,0]-[25000,10000]
+  //    -> ILLEGAL!
   odb::dbInst* cand_both_hit
       = placeInst(single_ov_master, "both_hit", {16000, 0});
 
-  // 3) !check_poly && inst_poly: L-shaped candidate at (45000, 0) has notch
-  //    [50000,0]-[55000,5000] which clears fixed_plain [50000,0]-[54000,4000]
-  //    (shift to (44500, 0) so notch starts at 49500 > no, shift to (44000, 0):
-  //    stem [44000,0]-[49000,10000], top [44000,5000]-[54000,10000], completely
-  //    disjoint from fixed_plain [50000,0]-[54000,4000] while bboxes overlap!)
+  // 3) !check_poly && inst_poly: L-shaped candidate at (44000, 0) has stem
+  //    [44000,0]-[49000,10000] and top bar [44000,5000]-[54000,10000],
+  //    strictly disjoint from fixed_plain [50000,0]-[54000,4000] while their
+  //    bboxes overlap -> LEGAL!
   odb::dbInst* cand_inst_poly_clear
       = placeInst(l_master, "inst_poly_clear", {44000, 0});
   odb::dbInst* cand_inst_poly_hit
@@ -580,10 +579,16 @@ TEST_F(PadPlacerTest, BumpAlignedGroupingMultiBumpSlackUnbumpedAndPadFlip)
   vplacer.setConnections(vconns);
   vplacer.place();
 
-  EXPECT_EQ(pw0->getBBox()->yMin(), 21000);
-  EXPECT_EQ(pw1->getBBox()->yMin(), 25000);
+  EXPECT_EQ(pw0->getBBox()->getBox(), odb::Rect(0, 21000, 10000, 25000));
+  EXPECT_EQ(pw1->getBBox()->getBox(), odb::Rect(0, 25000, 10000, 29000));
+  EXPECT_EQ(pw_flip->getBBox()->getBox(), odb::Rect(0, 49000, 10000, 53000));
+  EXPECT_EQ(pw0->getOrient(), odb::dbOrientType::MXR90);
+  EXPECT_EQ(pw1->getOrient(), odb::dbOrientType::MXR90);
   EXPECT_EQ(pw_flip->getOrient(),
             odb::dbOrientType(odb::dbOrientType::MXR90).flipX());
+  for (odb::dbInst* inst : {pw0, pw1, pw_flip}) {
+    EXPECT_EQ(inst->getPlacementStatus(), odb::dbPlacementStatus::FIRM);
+  }
 
   // Also exercise North row in BumpAlignedPadPlacer (group + multi-bump +
   // flip).
@@ -1044,6 +1049,29 @@ TEST_F(PadPlacerTest, RotatedOverlapPolygonsOnNorthWestAndEastRows)
       getLogger(), block_, row_north_, {n_clear, n_hit});
   EXPECT_TRUE(check_n.check(n_clear));
   EXPECT_FALSE(check_n.check(n_hit));
+
+  // West row (MXR90): (x, y) -> (y, x), placed at [0, 20000]-[10000, 30000]:
+  // local notch [5000..10000, 0..5000] maps to x=[0..5000], y=[25000..30000]
+  // while solid top bar occupies x=[5000..10000], y=[20000..30000].
+  odb::dbInst* l_west = odb::dbInst::create(block_, l_master, "l_west");
+  l_west->setOrient(odb::dbOrientType::MXR90);
+  l_west->setLocation(0, 20000);
+  l_west->setPlacementStatus(odb::dbPlacementStatus::FIRM);
+
+  odb::dbInst* w_clear = placeInst(probe,
+                                   "w_clear",
+                                   {0, 26000},
+                                   odb::dbOrientType::R0,
+                                   odb::dbPlacementStatus::PLACED);
+  odb::dbInst* w_hit = placeInst(probe,
+                                 "w_hit",
+                                 {6000, 26000},
+                                 odb::dbOrientType::R0,
+                                 odb::dbPlacementStatus::PLACED);
+  CheckerOnlyPadPlacer check_w(
+      getLogger(), block_, row_west_, {w_clear, w_hit});
+  EXPECT_TRUE(check_w.check(w_clear));
+  EXPECT_FALSE(check_w.check(w_hit));
 
   // East row (R90): (x, y) -> (-y, x), shifted to [90000, 20000]-[100000,
   // 30000]: local notch [5000..10000, 0..5000] maps to x=[95000..100000],

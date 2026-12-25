@@ -182,14 +182,17 @@ TEST_F(RDLSegmentTest, DestinationIterationSkipsAlreadyRoutedTargets)
   RDLSegment other_seg(&rdl_net, bump1, {pad0});
   const std::unordered_map<GridGraphVertex, odb::Point> vmap
       = {{0, {3000, 1000}}, {1, {6000, 1000}}};
-  RouteTarget src_t{{3000, 1000}, {2000, 0, 4000, 2000}, bump1, m3_, {}};
-  RouteTarget dst_t{{6000, 1000}, {5000, 0, 7000, 2000}, pad0, m3_, {}};
-  other_seg.setRoute(vmap, {0, 1}, {}, &src_t, &dst_t, {}, {});
+  const RouteTarget src_target{
+      {3000, 1000}, {2000, 0, 4000, 2000}, bump1, m3_, {}};
+  const RouteTarget dst_target{
+      {6000, 1000}, {5000, 0, 7000, 2000}, pad0, m3_, {}};
+  other_seg.setRoute(vmap, {0, 1}, {}, &src_target, &dst_target, {}, {});
 
   // Connect src -> bump1 on a third segment so src is already routed to bump1.
   RDLSegment link_seg(&rdl_net, src, {bump1});
-  RouteTarget link_src{{1000, 1000}, {0, 0, 2000, 2000}, src, m3_, {}};
-  RouteTarget link_dst{{3000, 1000}, {2000, 0, 4000, 2000}, bump1, m3_, {}};
+  const RouteTarget link_src{{1000, 1000}, {0, 0, 2000, 2000}, src, m3_, {}};
+  const RouteTarget link_dst{
+      {3000, 1000}, {2000, 0, 4000, 2000}, bump1, m3_, {}};
   link_seg.setRoute(vmap, {0, 1}, {}, &link_src, &link_dst, {}, {});
 
   // Before first call: hasNextTerminal is true and peakNextTerminal points to
@@ -227,9 +230,11 @@ TEST_F(RDLSegmentTest, GetNextDestinationReturnsNullWhenAllRemainingSkipped)
   RDLSegment other(&rdl_net, helper_bump, {pad0});
   const std::unordered_map<GridGraphVertex, odb::Point> vmap
       = {{0, {11000, 1000}}, {1, {6000, 1000}}};
-  RouteTarget s_t{{11000, 1000}, {10000, 0, 12000, 2000}, helper_bump, m3_, {}};
-  RouteTarget d_t{{6000, 1000}, {5000, 0, 7000, 2000}, pad0, m3_, {}};
-  other.setRoute(vmap, {0, 1}, {}, &s_t, &d_t, {}, {});
+  const RouteTarget src_target{
+      {11000, 1000}, {10000, 0, 12000, 2000}, helper_bump, m3_, {}};
+  const RouteTarget dst_target{
+      {6000, 1000}, {5000, 0, 7000, 2000}, pad0, m3_, {}};
+  other.setRoute(vmap, {0, 1}, {}, &src_target, &dst_target, {}, {});
 
   ASSERT_TRUE(seg.hasNextTerminal());
   EXPECT_EQ(seg.peakNextTerminal(), pad0);
@@ -306,8 +311,9 @@ TEST_F(RDLSegmentTest, SetRouteAndResetRouteUpdateBBoxAndForwardAccessEdges)
       {3, {11000, -2000}},  // 45-deg diagonal below terminals
       {4, {11000, 1000}},   // 90-deg vertical into dst0
   };
-  RouteTarget src_target{{1000, 1000}, {0, 0, 2000, 2000}, src, m3_, {}};
-  RouteTarget dst_target{{11000, 1000}, {10000, 0, 12000, 2000}, dst0, m3_, {}};
+  const RouteTarget src_target{{1000, 1000}, {0, 0, 2000, 2000}, src, m3_, {}};
+  const RouteTarget dst_target{
+      {11000, 1000}, {10000, 0, 12000, 2000}, dst0, m3_, {}};
 
   const std::vector<RDLRouter::GridEdge> committed_edges = {
       {{1000, 1000}, {1000, 8000}, 7000},
@@ -582,9 +588,10 @@ TEST_F(RDLSegmentTest, IsIntersectingLine90And45Degree)
       {2, {9000, 5000}},
       {3, {9000, 11000}},
   };
-  RouteTarget s_t{{1000, 1000}, {0, 0, 2000, 2000}, b0, m3_, {}};
-  RouteTarget d_t{{11000, 11000}, {10000, 10000, 12000, 12000}, p0, m3_, {}};
-  seg.setRoute(vmap, {0, 1, 2, 3}, {}, &s_t, &d_t, {}, {});
+  const RouteTarget src_target{{1000, 1000}, {0, 0, 2000, 2000}, b0, m3_, {}};
+  const RouteTarget dst_target{
+      {11000, 11000}, {10000, 10000, 12000, 12000}, p0, m3_, {}};
+  seg.setRoute(vmap, {0, 1, 2, 3}, {}, &src_target, &dst_target, {}, {});
 
   // 90-degree vertical & horizontal lines: hit vs miss and exact extent edge.
   EXPECT_TRUE(seg.isIntersecting(odb::Line({5000, 0}, {5000, 2000}), 500));
@@ -616,9 +623,10 @@ TEST_F(RDLSegmentTest, IsIntersectingPoint90And45DegreeRightAndLeft)
       {1, {5000, 1000}},
       {2, {5000, 9000}},
   };
-  RouteTarget s_t{{1000, 1000}, {0, 0, 2000, 2000}, src, m3_, {}};
-  RouteTarget d_t{{11000, 11000}, {10000, 10000, 12000, 12000}, dst, m3_, {}};
-  seg90.setRoute(vmap90, {0, 1, 2}, {}, &s_t, &d_t, {}, {});
+  const RouteTarget src_target{{1000, 1000}, {0, 0, 2000, 2000}, src, m3_, {}};
+  const RouteTarget dst_target{
+      {11000, 11000}, {10000, 10000, 12000, 12000}, dst, m3_, {}};
+  seg90.setRoute(vmap90, {0, 1, 2}, {}, &src_target, &dst_target, {}, {});
 
   // With width=1000, spacing=1000 -> sq_extect = 1000, so two point squares
   // intersect when |dx| <= 2000 and |dy| <= 2000.
@@ -637,7 +645,7 @@ TEST_F(RDLSegmentTest, IsIntersectingPoint90And45DegreeRightAndLeft)
       {0, {1000, 1000}},
       {1, {11000, 11000}},
   };
-  seg45_r.setRoute(vmap45_r, {0, 1}, {}, &s_t, &d_t, {}, {});
+  seg45_r.setRoute(vmap45_r, {0, 1}, {}, &src_target, &dst_target, {}, {});
 
   // Midpoint is far from endpoints so vertex square check misses; 45-deg
   // octagon check (oct_extent = width/2 + spacing + 1 = 1501, diagonal band
@@ -653,7 +661,7 @@ TEST_F(RDLSegmentTest, IsIntersectingPoint90And45DegreeRightAndLeft)
       {0, {1000, 11000}},
       {1, {11000, 1000}},
   };
-  seg45_l.setRoute(vmap45_l, {0, 1}, {}, &s_t, &d_t, {}, {});
+  seg45_l.setRoute(vmap45_l, {0, 1}, {}, &src_target, &dst_target, {}, {});
 
   // Diagonal centerline is x + y = 12000, band is |x + y - 12000| <= 3002.
   EXPECT_TRUE(seg45_l.isIntersecting({6000, 6000}, 1000, 1000));   // diagonal
@@ -669,7 +677,8 @@ TEST_F(RDLSegmentTest, IsIntersectingPoint90And45DegreeRightAndLeft)
       {2, {9000, 7000}},   // 45-deg Oct::RIGHT
       {3, {9000, 11000}},  // 90-deg vertical
   };
-  seg_mix.setRoute(vmap_mix, {0, 1, 2, 3}, {}, &s_t, &d_t, {}, {});
+  seg_mix.setRoute(
+      vmap_mix, {0, 1, 2, 3}, {}, &src_target, &dst_target, {}, {});
 
   EXPECT_TRUE(
       seg_mix.isIntersecting({3000, 1000}, 1000, 1000));  // 90-deg vertex
@@ -696,9 +705,10 @@ TEST_F(RDLSegmentTest, IsIntersectingSegmentPriorityCyclingAndMarginScaling)
       {1, {5000, 1000}},
       {2, {9000, 5000}},  // 45-degree leg as well
   };
-  RouteTarget s_t{{1000, 1000}, {0, 0, 2000, 2000}, b0, m3_, {}};
-  RouteTarget d_t{{11000, 1000}, {10000, 0, 12000, 2000}, p0, m3_, {}};
-  routed_seg.setRoute(vmap, {0, 1, 2}, {}, &s_t, &d_t, {}, {});
+  const RouteTarget src_target{{1000, 1000}, {0, 0, 2000, 2000}, b0, m3_, {}};
+  const RouteTarget dst_target{
+      {11000, 1000}, {10000, 0, 12000, 2000}, p0, m3_, {}};
+  routed_seg.setRoute(vmap, {0, 1, 2}, {}, &src_target, &dst_target, {}, {});
 
   // Priority cycling modulo terminals_.size() (2 destinations):
   // p1_cross and p1_clear are equidistant from b1(5000, 11000), tie-broken by

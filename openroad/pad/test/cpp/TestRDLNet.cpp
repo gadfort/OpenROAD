@@ -39,8 +39,8 @@ class RDLNetTest : public PadTestFixture
   }
 
   void routeSegment(RDLSegment* seg,
-                    RouteTarget* src_target,
-                    RouteTarget* dst_target)
+                    const RouteTarget* src_target,
+                    const RouteTarget* dst_target)
   {
     const std::unordered_map<GridGraphVertex, odb::Point> vmap = {
         {0, src_target->center},
@@ -119,8 +119,8 @@ TEST_F(RDLNetTest, AggregateIsRoutedAndIsFailedAcrossSegments)
   EXPECT_FALSE(rdl_net.isFailed());
 
   // Route seg0 only -> still not fully routed.
-  RouteTarget t_b0 = makeTarget(b0);
-  RouteTarget t_p0 = makeTarget(p0);
+  const RouteTarget t_b0 = makeTarget(b0);
+  const RouteTarget t_p0 = makeTarget(p0);
   routeSegment(seg0, &t_b0, &t_p0);
   EXPECT_FALSE(rdl_net.isRouted());
   EXPECT_FALSE(rdl_net.isFailed());
@@ -134,8 +134,8 @@ TEST_F(RDLNetTest, AggregateIsRoutedAndIsFailedAcrossSegments)
   // Reset and route seg1 -> aggregate isRouted() becomes true, isFailed()
   // false.
   seg1->resetRoute();
-  RouteTarget t_b1 = makeTarget(b1);
-  RouteTarget t_p1 = makeTarget(p1);
+  const RouteTarget t_b1 = makeTarget(b1);
+  const RouteTarget t_p1 = makeTarget(p1);
   routeSegment(seg1, &t_b1, &t_p1);
   EXPECT_TRUE(rdl_net.isRouted());
   EXPECT_FALSE(rdl_net.isFailed());
@@ -162,9 +162,9 @@ TEST_F(RDLNetTest,
   EXPECT_FALSE(rdl_net.isNonCoverRouted(b0));
   EXPECT_FALSE(rdl_net.isNonCoverRouted(p0));
 
-  RouteTarget t_b0 = makeTarget(b0);
-  RouteTarget t_p0 = makeTarget(p0);
-  RouteTarget t_p1 = makeTarget(p1);
+  const RouteTarget t_b0 = makeTarget(b0);
+  const RouteTarget t_p0 = makeTarget(p0);
+  const RouteTarget t_p1 = makeTarget(p1);
 
   routeSegment(seg_cover, &t_b0, &t_p0);
   EXPECT_FALSE(rdl_net.isNonCoverRouted(b0));
@@ -213,10 +213,10 @@ TEST_F(RDLNetTest, IsRoutedHandlesSelfDirectTransitiveCyclesAndRipup)
   RDLSegment* seg_cd = rdl_net.getSegments()[2].get();
   RDLSegment* seg_ca = rdl_net.getSegments()[3].get();
 
-  RouteTarget ta = makeTarget(a);
-  RouteTarget tb = makeTarget(b);
-  RouteTarget tc = makeTarget(c);
-  RouteTarget td = makeTarget(d);
+  const RouteTarget ta = makeTarget(a);
+  const RouteTarget tb = makeTarget(b);
+  const RouteTarget tc = makeTarget(c);
+  const RouteTarget td = makeTarget(d);
 
   routeSegment(seg_ab, &ta, &tb);
   routeSegment(seg_bc, &tb, &tc);

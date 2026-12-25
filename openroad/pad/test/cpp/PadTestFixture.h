@@ -3,9 +3,6 @@
 
 #pragma once
 
-#include <string>
-#include <vector>
-
 #include "odb/db.h"
 #include "odb/dbTypes.h"
 #include "odb/geom.h"

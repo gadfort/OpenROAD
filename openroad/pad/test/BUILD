@@ -252,21 +252,6 @@ cc_library(
         "//openroad/odb/src/db",
         "//openroad/tst:db_fixture",
         "//openroad/tst:physical_builder",
-        "//openroad/utl",
-    ],
-)
-
-cc_test(
-    name = "TestUtilities",
-    size = "small",
-    srcs = ["cpp/TestUtilities.cpp"],
-    deps = [
-        ":pad_test_fixture",
-        "//openroad/odb/src/db",
-        "//openroad/pad:pad_internal",
-        "//openroad/tst:physical_builder",
-        "@googletest//:gtest",
-        "@googletest//:gtest_main",
     ],
 )
 
@@ -296,7 +281,6 @@ cc_test(
         "//openroad/pad:pad_internal",
         "//openroad/tst:db_fixture",
         "//openroad/tst:physical_builder",
-        "//openroad/utl",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
@@ -342,6 +326,20 @@ cc_test(
         "//openroad/odb/src/db",
         "//openroad/pad:pad_internal",
         "@boost.geometry",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "TestUtilities",
+    size = "small",
+    srcs = ["cpp/TestUtilities.cpp"],
+    deps = [
+        ":pad_test_fixture",
+        "//openroad/odb/src/db",
+        "//openroad/pad:pad_internal",
+        "//openroad/tst:physical_builder",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <queue>
 #include <set>
 #include <string>
 #include <vector>
@@ -69,24 +70,11 @@ class RDLRouterTest : public PadTestFixture
     return count;
   }
 
-  int countViaBoxes(odb::dbNet* net) const
-  {
-    int count = 0;
-    for (odb::dbSWire* sw : net->getSWires()) {
-      for (odb::dbSBox* box : sw->getWires()) {
-        if (box->isVia()) {
-          count++;
-        }
-      }
-    }
-    return count;
-  }
-
   // Verifies physical DB shapes written for a routed net: special-net status,
   // wire layer, IOWIRE shape type, wire width (orthogonal and 45-degree
-  // OCTILINEAR), exact tech vias and via XY coordinates, physical endpoint
-  // contact with source and destination pins, and zero overlap with forbidden
-  // obstruction rects.
+  // OCTILINEAR), exact tech vias and via XY coordinates, continuous physical
+  // connectivity from source pin to destination pin, and zero overlap with
+  // forbidden obstruction rects.
   void verifyRoutedNet(odb::dbNet* net,
                        odb::dbTechLayer* expected_layer,
                        int expected_width,
@@ -99,9 +87,8 @@ class RDLRouterTest : public PadTestFixture
                        odb::dbSWire* ignore_swire = nullptr) const
   {
     EXPECT_TRUE(net->isSpecial());
-    bool touches_src = false;
-    bool touches_dst = false;
     std::set<odb::Point> found_via_xys;
+    std::vector<odb::Rect> shapes;
     int wire_box_count = 0;
 
     for (odb::dbSWire* sw : net->getSWires()) {
@@ -112,12 +99,7 @@ class RDLRouterTest : public PadTestFixture
       for (odb::dbSBox* box : sw->getWires()) {
         EXPECT_EQ(box->getWireShapeType(), odb::dbWireShapeType::IOWIRE);
         const odb::Rect shape = box->getBox();
-        if (shape.intersects(src_pin_bbox)) {
-          touches_src = true;
-        }
-        if (shape.intersects(dst_pin_bbox)) {
-          touches_dst = true;
-        }
+        shapes.push_back(shape);
         if (box->isVia()) {
           EXPECT_EQ(box->getTechVia(), expected_via);
           found_via_xys.insert(box->getViaXY());
@@ -138,11 +120,40 @@ class RDLRouterTest : public PadTestFixture
     }
 
     EXPECT_GT(wire_box_count, 0);
+    EXPECT_EQ(found_via_xys, expected_via_xys);
+
+    // BFS across all routed wire/via shapes to verify continuous connectivity
+    // from source pin to destination pin (not disconnected stubs).
+    std::vector<bool> visited(shapes.size(), false);
+    std::queue<size_t> queue;
+    bool touches_src = false;
+    bool reaches_dst = false;
+    for (size_t i = 0; i < shapes.size(); ++i) {
+      if (shapes[i].intersects(src_pin_bbox)) {
+        touches_src = true;
+        visited[i] = true;
+        queue.push(i);
+      }
+    }
+    while (!queue.empty()) {
+      const size_t curr = queue.front();
+      queue.pop();
+      if (shapes[curr].intersects(dst_pin_bbox)) {
+        reaches_dst = true;
+        break;
+      }
+      for (size_t next = 0; next < shapes.size(); ++next) {
+        if (!visited[next] && shapes[curr].intersects(shapes[next])) {
+          visited[next] = true;
+          queue.push(next);
+        }
+      }
+    }
     EXPECT_TRUE(touches_src)
         << "No routed shape on " << net->getName() << " touches source pin";
-    EXPECT_TRUE(touches_dst)
-        << "No routed shape on " << net->getName() << " touches dest pin";
-    EXPECT_EQ(found_via_xys, expected_via_xys);
+    EXPECT_TRUE(reaches_dst) << "Routed shapes on " << net->getName()
+                             << " do not form a connected path from source to "
+                                "dest pin";
   }
 
   odb::dbTechLayer* m2_{nullptr};
@@ -154,7 +165,7 @@ class RDLRouterTest : public PadTestFixture
 
 TEST_F(RDLRouterTest, ClampsBelowMinWidthSpacingAndRejectsEmptyOrSingleTarget)
 {
-  odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
+  const odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
 
   // Below-minimum width (500 < 1000) and spacing (500 < 1000) emit PAD-0003
   // and PAD-0004 and clamp to layer minimums.
@@ -264,15 +275,15 @@ TEST_F(RDLRouterTest,
   obs_master->setType(odb::dbMasterType::BLOCK);
   obs_master->setWidth(6000);
   obs_master->setHeight(6000);
-  odb::dbMTerm* omt = odb::dbMTerm::create(
+  odb::dbMTerm* obs_mterm = odb::dbMTerm::create(
       obs_master, "P", odb::dbIoType::INOUT, odb::dbSigType::SIGNAL);
-  odb::dbMPin* omp = odb::dbMPin::create(omt);
-  odb::dbBox::create(omp, m3_, 1000, 1000, 2000, 2000);
-  odb::dbBox::create(omp, m2_, 1000, 1000, 2000, 2000);
+  odb::dbMPin* obs_mpin = odb::dbMPin::create(obs_mterm);
+  odb::dbBox::create(obs_mpin, m3_, 1000, 1000, 2000, 2000);
+  odb::dbBox::create(obs_mpin, m2_, 1000, 1000, 2000, 2000);
   odb::dbPolygon::create(
-      omp, m3_, {{3000, 1000}, {4000, 1000}, {4000, 2000}, {3000, 2000}});
+      obs_mpin, m3_, {{3000, 1000}, {4000, 1000}, {4000, 2000}, {3000, 2000}});
   odb::dbPolygon::create(
-      omp, m2_, {{3000, 1000}, {4000, 1000}, {4000, 2000}, {3000, 2000}});
+      obs_mpin, m2_, {{3000, 1000}, {4000, 1000}, {4000, 2000}, {3000, 2000}});
   odb::dbBox::create(obs_master, m3_, 0, 0, 6000, 3000);
   odb::dbBox::create(obs_master, m2_, 0, 0, 6000, 3000);
   odb::dbPolygon::create(
@@ -291,7 +302,7 @@ TEST_F(RDLRouterTest,
   rect_obs_master->setFrozen();
   placeInst(rect_obs_master, "rect_obs_inst", {70000, 50000});
 
-  odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
+  const odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
   RDLRouter router(getLogger(),
                    block_,
                    m3_,
@@ -358,10 +369,10 @@ TEST_F(RDLRouterTest, Allow45RoutingWithOctagonalAndDiamondPolygonPins)
   oct_bump->setType(odb::dbMasterType::COVER_BUMP);
   oct_bump->setWidth(60);
   oct_bump->setHeight(60);
-  odb::dbMTerm* omt = odb::dbMTerm::create(
+  odb::dbMTerm* oct_mterm = odb::dbMTerm::create(
       oct_bump, "PAD", odb::dbIoType::INOUT, odb::dbSigType::SIGNAL);
-  odb::dbMPin* omp = odb::dbMPin::create(omt);
-  odb::dbPolygon::create(omp,
+  odb::dbMPin* oct_mpin = odb::dbMPin::create(oct_mterm);
+  odb::dbPolygon::create(oct_mpin,
                          rdl45,
                          {{15, 0},
                           {45, 0},
@@ -380,10 +391,10 @@ TEST_F(RDLRouterTest, Allow45RoutingWithOctagonalAndDiamondPolygonPins)
   diamond_pad->setType(odb::dbMasterType::PAD);
   diamond_pad->setWidth(60);
   diamond_pad->setHeight(60);
-  odb::dbMTerm* dmt = odb::dbMTerm::create(
+  odb::dbMTerm* diamond_mterm = odb::dbMTerm::create(
       diamond_pad, "PAD", odb::dbIoType::INOUT, odb::dbSigType::SIGNAL);
-  odb::dbMPin* dmp = odb::dbMPin::create(dmt);
-  odb::dbPolygon::create(dmp,
+  odb::dbMPin* diamond_mpin = odb::dbMPin::create(diamond_mterm);
+  odb::dbPolygon::create(diamond_mpin,
                          rdl45,
                          {{29, 0},
                           {31, 0},
@@ -409,20 +420,20 @@ TEST_F(RDLRouterTest, Allow45RoutingWithOctagonalAndDiamondPolygonPins)
                                             odb::dbMasterType::PAD);
 
   odb::dbNet* net45 = odb::dbNet::create(blk45, "sig_45");
-  odb::dbInst* bi = odb::dbInst::create(blk45, oct_bump, "b_oct");
-  bi->setOrigin(100, 100);
-  bi->setPlacementStatus(odb::dbPlacementStatus::FIRM);
-  bi->findITerm("PAD")->connect(net45);
+  odb::dbInst* bump_inst = odb::dbInst::create(blk45, oct_bump, "b_oct");
+  bump_inst->setOrigin(100, 100);
+  bump_inst->setPlacementStatus(odb::dbPlacementStatus::FIRM);
+  bump_inst->findITerm("PAD")->connect(net45);
 
-  odb::dbInst* di = odb::dbInst::create(blk45, diamond_pad, "p_dia");
-  di->setOrigin(600, 100);
-  di->setPlacementStatus(odb::dbPlacementStatus::FIRM);
-  di->findITerm("PAD")->connect(net45);
+  odb::dbInst* diamond_inst = odb::dbInst::create(blk45, diamond_pad, "p_dia");
+  diamond_inst->setOrigin(600, 100);
+  diamond_inst->setPlacementStatus(odb::dbPlacementStatus::FIRM);
+  diamond_inst->findITerm("PAD")->connect(net45);
 
-  odb::dbInst* ri = odb::dbInst::create(blk45, rect_pad, "p_rect");
-  ri->setOrigin(360, 360);
-  ri->setPlacementStatus(odb::dbPlacementStatus::FIRM);
-  ri->findITerm("PAD")->connect(net45);
+  odb::dbInst* rect_inst = odb::dbInst::create(blk45, rect_pad, "p_rect");
+  rect_inst->setOrigin(360, 360);
+  rect_inst->setPlacementStatus(odb::dbPlacementStatus::FIRM);
+  rect_inst->findITerm("PAD")->connect(net45);
 
   // Add two more 45-degree nets going NE->SW (reverse kAngle45) and NW->SE
   // (kAngle135) with off-grid centers to exercise all diagonal directions in
@@ -447,7 +458,7 @@ TEST_F(RDLRouterTest, Allow45RoutingWithOctagonalAndDiamondPolygonPins)
   ri_se->setPlacementStatus(odb::dbPlacementStatus::FIRM);
   ri_se->findITerm("PAD")->connect(net45_se);
 
-  odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
+  const odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
   RDLRouter router(getLogger(),
                    blk45,
                    rdl45,
@@ -470,8 +481,8 @@ TEST_F(RDLRouterTest, Allow45RoutingWithOctagonalAndDiamondPolygonPins)
                   rdl45,
                   /*expected_width=*/10,
                   odb::dbWireType::ROUTED,
-                  bi->getBBox()->getBox(),
-                  ri->getBBox()->getBox());
+                  bump_inst->getBBox()->getBox(),
+                  rect_inst->getBBox()->getBox());
   verifyRoutedNet(net45_sw,
                   rdl45,
                   /*expected_width=*/10,
@@ -500,11 +511,11 @@ TEST_F(RDLRouterTest, AccessViasForBothBumpAndPadOnLowerAndUpperLayers)
   bump_m2_poly->setType(odb::dbMasterType::COVER_BUMP);
   bump_m2_poly->setWidth(2000);
   bump_m2_poly->setHeight(2000);
-  odb::dbMTerm* bmt = odb::dbMTerm::create(
+  odb::dbMTerm* bump_mterm = odb::dbMTerm::create(
       bump_m2_poly, "PAD", odb::dbIoType::INOUT, odb::dbSigType::SIGNAL);
-  odb::dbMPin* bmp = odb::dbMPin::create(bmt);
+  odb::dbMPin* bump_mpin = odb::dbMPin::create(bump_mterm);
   odb::dbPolygon::create(
-      bmp, m2_, {{0, 0}, {2000, 0}, {2000, 2000}, {0, 2000}});
+      bump_mpin, m2_, {{0, 0}, {2000, 0}, {2000, 2000}, {0, 2000}});
   bump_m2_poly->setFrozen();
 
   odb::dbMaster* pad_m2
@@ -514,7 +525,7 @@ TEST_F(RDLRouterTest, AccessViasForBothBumpAndPadOnLowerAndUpperLayers)
   connectNewInst(bump_m2_poly, "b_m2", {10000, 10000}, net_via);
   connectNewInst(pad_m2, "p_m2", {30000, 10000}, net_via);
 
-  odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
+  const odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
   RDLRouter router_m3(getLogger(),
                       block_,
                       m3_,
@@ -715,7 +726,7 @@ TEST_F(RDLRouterTest, RipupAndRerouteResolvesBlockedNetAndReportsFailures)
   connectNewInst(bump_m3_, "bl", {20000, 8000}, n_long);
   connectNewInst(pad_m3_, "pl", {20000, 26000}, n_long);
 
-  odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
+  const odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
   RDLRouter ok_router(getLogger(),
                       block_,
                       m3_,
@@ -852,6 +863,7 @@ MACRO LEF_PAD
 END LEF_PAD
 END LIBRARY
 )";
+    ASSERT_TRUE(out.good());
   }
 
   auto lef_db = utl::UniquePtrWithDeleter<odb::dbDatabase>(
@@ -874,19 +886,19 @@ END LIBRARY
   tg->addGridPatternY(2000, 28, 2000);
 
   odb::dbNet* net = odb::dbNet::create(blk, "lef_net");
-  odb::dbInst* bi
+  odb::dbInst* bump_inst
       = odb::dbInst::create(blk, lef_lib->findMaster("LEF_BUMP"), "bi");
-  bi->setOrigin(10000, 10000);
-  bi->setPlacementStatus(odb::dbPlacementStatus::FIRM);
-  bi->findITerm("PAD")->connect(net);
+  bump_inst->setOrigin(10000, 10000);
+  bump_inst->setPlacementStatus(odb::dbPlacementStatus::FIRM);
+  bump_inst->findITerm("PAD")->connect(net);
 
-  odb::dbInst* pi
+  odb::dbInst* pad_inst
       = odb::dbInst::create(blk, lef_lib->findMaster("LEF_PAD"), "pi");
-  pi->setOrigin(32000, 32000);
-  pi->setPlacementStatus(odb::dbPlacementStatus::FIRM);
-  pi->findITerm("PAD")->connect(net);
+  pad_inst->setOrigin(32000, 32000);
+  pad_inst->setPlacementStatus(odb::dbPlacementStatus::FIRM);
+  pad_inst->findITerm("PAD")->connect(net);
 
-  odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
+  const odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
   RDLRouter router(getLogger(),
                    blk,
                    rdl,
@@ -907,8 +919,8 @@ END LIBRARY
                   rdl,
                   /*expected_width=*/1000,
                   odb::dbWireType::ROUTED,
-                  bi->getBBox()->getBox(),
-                  pi->findITerm("PAD")->getBBox(),
+                  bump_inst->getBBox()->getBox(),
+                  pad_inst->findITerm("PAD")->getBBox(),
                   pad_via,
                   {{34000, 34000}});
 }
@@ -923,7 +935,7 @@ TEST_F(RDLRouterTest, WidthDependentSpacingRuleDenseTracksAndAffirmativeRdlProp)
   v54_rule->setRange(2000, 10000);
   ASSERT_EQ(m3_->getSpacing(2500), 3000);
 
-  odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
+  const odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
   // Requesting spacing=1500 (above flat 1000, but below width-table 3000) must
   // emit PAD-0004 and clamp spacing_ to 3000!
   getLogger()->redirectStringBegin();
@@ -1130,7 +1142,7 @@ TEST_F(RDLRouterTest, TwoPortBumpRotatedInstancesAndAsymmetricViaEnclosure)
   rot_obs->setFrozen();
   placeInst(rot_obs, "obs_r180", {26000, 44000}, odb::dbOrientType::R180);
 
-  odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
+  const odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
   RDLRouter router(getLogger(),
                    block_,
                    m3_,
