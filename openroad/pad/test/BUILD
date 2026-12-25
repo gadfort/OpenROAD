@@ -316,6 +316,24 @@ cc_test(
 )
 
 cc_test(
+    name = "TestRDLRouter",
+    size = "small",
+    srcs = ["cpp/TestRDLRouter.cpp"],
+    deps = [
+        ":pad_test_fixture",
+        "//openroad/odb/src/db",
+        "//openroad/odb/src/lefin",
+        "//openroad/pad:pad_internal",
+        "//openroad/tst:db_fixture",
+        "//openroad/tst:physical_builder",
+        "//openroad/utl",
+        "@boost.graph",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "TestRDLSegment",
     size = "small",
     srcs = ["cpp/TestRDLSegment.cpp"],

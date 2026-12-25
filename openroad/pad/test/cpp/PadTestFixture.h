@@ -39,6 +39,23 @@ class PadTestFixture : public tst::DbFixture
   odb::dbTechLayer* metal(int level) const { return stack_.metal(level); }
   odb::dbTechVia* via(int level) const { return stack_.via(level); }
 
+  odb::dbTrackGrid* addTrackGrid(odb::dbTechLayer* layer,
+                                 int x_origin,
+                                 int x_count,
+                                 int x_step,
+                                 int y_origin,
+                                 int y_count,
+                                 int y_step)
+  {
+    odb::dbTrackGrid* grid = block_->findTrackGrid(layer);
+    if (grid == nullptr) {
+      grid = odb::dbTrackGrid::create(block_, layer);
+    }
+    grid->addGridPatternX(x_origin, x_count, x_step);
+    grid->addGridPatternY(y_origin, y_count, y_step);
+    return grid;
+  }
+
   odb::dbSite* makeSite(const char* name,
                         int width,
                         int height,
