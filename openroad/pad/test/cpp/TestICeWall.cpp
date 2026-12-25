@@ -29,17 +29,11 @@ class ICeWallTest : public PadTestFixture
     m1_ = metal(1);
     m2_ = metal(2);
     m3_ = metal(3);
-    bump_master_
-        = makeBumpMaster("BUMP", m3_, {0, 0, 2000, 2000}, 2000, 2000);
-    pad_master_ = makePadMaster(
-        "IO_PAD", m3_, {1000, 4000, 3000, 6000}, 4000, 10000);
+    bump_master_ = makeBumpMaster("BUMP", m3_, {0, 0, 2000, 2000}, 2000, 2000);
+    pad_master_
+        = makePadMaster("IO_PAD", m3_, {1000, 4000, 3000, 6000}, 4000, 10000);
     corner_master_ = tst::makeMaster(
-        lib_,
-        "IO_CORNER",
-        10000,
-        10000,
-        {},
-        odb::dbMasterType::ENDCAP_TOPLEFT);
+        lib_, "IO_CORNER", 10000, 10000, {}, odb::dbMasterType::ENDCAP_TOPLEFT);
     h_site_ = makeSite("IO_SITE_H", 1000, 10000);
     v_site_ = makeSite("IO_SITE_V", 1000, 10000);
     c_site_ = makeSite("IO_SITE_C", 10000, 10000);
@@ -186,8 +180,10 @@ TEST_F(ICeWallTest, AssignBumpErrorsTerminalMappingAndTopPinSelection)
   icewall_->assignBump(bump2, net_b, nullptr, /*dont_route=*/true);
   EXPECT_EQ(bterm_b->getSigType(), odb::dbSigType::SIGNAL);
 
-  // findTopPin: multi-layer bump with via box (null layer) + two M3 shapes
-  // where one intersects master center -> chooses center-intersecting M3 shape.
+  // findTopPin: multi-layer bump with via box (null layer) + M1 + two M3 shapes
+  // where M3 is added before M1 so reversed box iteration visits M1 first and
+  // clears top_shapes when upgrading to M3, then selects center-intersecting
+  // M3.
   odb::dbMaster* multi_bump = odb::dbMaster::create(lib_, "MULTI_BUMP");
   multi_bump->setType(odb::dbMasterType::COVER_BUMP);
   multi_bump->setWidth(4000);
@@ -195,10 +191,10 @@ TEST_F(ICeWallTest, AssignBumpErrorsTerminalMappingAndTopPinSelection)
   odb::dbMTerm* mt = odb::dbMTerm::create(
       multi_bump, "PAD", odb::dbIoType::INOUT, odb::dbSigType::SIGNAL);
   odb::dbMPin* mp = odb::dbMPin::create(mt);
-  odb::dbBox::create(mp, m1_, 0, 0, 4000, 4000);
-  odb::dbBox::create(mp, via(1), 2000, 2000);       // null techLayer box
-  odb::dbBox::create(mp, m3_, 0, 0, 1000, 1000);    // off-center
-  odb::dbBox::create(mp, m3_, 1500, 1500, 2500, 2500);  // covers center (2000,2000)
+  odb::dbBox::create(mp, m3_, 0, 0, 1000, 1000);        // off-center
+  odb::dbBox::create(mp, m3_, 1500, 1500, 2500, 2500);  // covers center
+  odb::dbBox::create(mp, via(1), 2000, 2000);           // null techLayer box
+  odb::dbBox::create(mp, m1_, 0, 0, 4000, 4000);        // visited first
   multi_bump->setFrozen();
 
   odb::dbNet* net_c = odb::dbNet::create(block_, "net_c");
@@ -211,8 +207,8 @@ TEST_F(ICeWallTest, AssignBumpErrorsTerminalMappingAndTopPinSelection)
 
   // findTopPin fallback: top shapes do NOT intersect master center -> picks
   // first shape in top_shapes; also empty-pin bump creates no BTerm.
-  odb::dbMaster* off_center_bump = makeBumpMaster(
-      "OFF_CENTER_BUMP", m3_, {0, 0, 500, 500}, 4000, 4000);
+  odb::dbMaster* off_center_bump
+      = makeBumpMaster("OFF_CENTER_BUMP", m3_, {0, 0, 500, 500}, 4000, 4000);
   odb::dbNet* net_d = odb::dbNet::create(block_, "net_d");
   odb::dbInst* ocb = placeInst(off_center_bump, "ocb0", {60000, 60000});
   icewall_->assignBump(ocb, net_d);
@@ -257,13 +253,19 @@ TEST_F(ICeWallTest, MakeBTermPinsFromBumpsHappyPathAndAllSkipWarnings)
   // 5) Multiple bumps on same net -> warns PAD-0125.
   odb::dbNet* n_multi = odb::dbNet::create(block_, "n_multi");
   odb::dbBTerm* bt_multi = odb::dbBTerm::create(n_multi, "bt_multi");
-  placeInst(bump_master_, "b_m0", {20000, 20000})->findITerm("PAD")->connect(n_multi);
-  placeInst(bump_master_, "b_m1", {30000, 20000})->findITerm("PAD")->connect(n_multi);
+  placeInst(bump_master_, "b_m0", {20000, 20000})
+      ->findITerm("PAD")
+      ->connect(n_multi);
+  placeInst(bump_master_, "b_m1", {30000, 20000})
+      ->findITerm("PAD")
+      ->connect(n_multi);
 
   // 6) No bump on net (only a pad) -> warns PAD-0121.
   odb::dbNet* n_nobump = odb::dbNet::create(block_, "n_nobump");
   odb::dbBTerm* bt_nobump = odb::dbBTerm::create(n_nobump, "bt_nobump");
-  placeInst(pad_master_, "p_nb", {40000, 0})->findITerm("PAD")->connect(n_nobump);
+  placeInst(pad_master_, "p_nb", {40000, 0})
+      ->findITerm("PAD")
+      ->connect(n_nobump);
 
   // 7) Single bump with no pin geometry -> warns PAD-0122.
   odb::dbMaster* no_geom_bump = tst::makeMaster(
@@ -275,7 +277,9 @@ TEST_F(ICeWallTest, MakeBTermPinsFromBumpsHappyPathAndAllSkipWarnings)
       odb::dbMasterType::COVER_BUMP);
   odb::dbNet* n_nogeom = odb::dbNet::create(block_, "n_nogeom");
   odb::dbBTerm* bt_nogeom = odb::dbBTerm::create(n_nogeom, "bt_nogeom");
-  placeInst(no_geom_bump, "b_ng", {50000, 20000})->findITerm("PAD")->connect(n_nogeom);
+  placeInst(no_geom_bump, "b_ng", {50000, 20000})
+      ->findITerm("PAD")
+      ->connect(n_nogeom);
 
   getLogger()->redirectStringBegin();
   icewall_->makeBTermPinsFromBumps(block_);
@@ -312,21 +316,42 @@ TEST_F(ICeWallTest, FakeSiteIORowsDifferentSitesRotationsRingIndexAndRemove)
   EXPECT_NE(fake_lib->findSite("FAKE_B"), nullptr);
 
   // Null site guards: PAD-0014, PAD-0015, PAD-0016.
-  EXPECT_LOGGER_ERROR(
-      icewall_->makeIORow(nullptr, v_site_, c_site_, 0, 0, 0, 0,
-                          odb::dbOrientType::R0, odb::dbOrientType::R0,
-                          odb::dbOrientType::R0, -1),
-      "PAD-0014");
-  EXPECT_LOGGER_ERROR(
-      icewall_->makeIORow(h_site_, nullptr, c_site_, 0, 0, 0, 0,
-                          odb::dbOrientType::R0, odb::dbOrientType::R0,
-                          odb::dbOrientType::R0, -1),
-      "PAD-0015");
-  EXPECT_LOGGER_ERROR(
-      icewall_->makeIORow(h_site_, v_site_, nullptr, 0, 0, 0, 0,
-                          odb::dbOrientType::R0, odb::dbOrientType::R0,
-                          odb::dbOrientType::R0, -1),
-      "PAD-0016");
+  EXPECT_LOGGER_ERROR(icewall_->makeIORow(nullptr,
+                                          v_site_,
+                                          c_site_,
+                                          0,
+                                          0,
+                                          0,
+                                          0,
+                                          odb::dbOrientType::R0,
+                                          odb::dbOrientType::R0,
+                                          odb::dbOrientType::R0,
+                                          -1),
+                      "PAD-0014");
+  EXPECT_LOGGER_ERROR(icewall_->makeIORow(h_site_,
+                                          nullptr,
+                                          c_site_,
+                                          0,
+                                          0,
+                                          0,
+                                          0,
+                                          odb::dbOrientType::R0,
+                                          odb::dbOrientType::R0,
+                                          odb::dbOrientType::R0,
+                                          -1),
+                      "PAD-0015");
+  EXPECT_LOGGER_ERROR(icewall_->makeIORow(h_site_,
+                                          v_site_,
+                                          nullptr,
+                                          0,
+                                          0,
+                                          0,
+                                          0,
+                                          odb::dbOrientType::R0,
+                                          odb::dbOrientType::R0,
+                                          odb::dbOrientType::R0,
+                                          -1),
+                      "PAD-0016");
 
   // Same H/V site (ring_index = -1): West gets MXR90, East gets R90.
   makeDefaultRing(-1);
@@ -334,7 +359,8 @@ TEST_F(ICeWallTest, FakeSiteIORowsDifferentSitesRotationsRingIndexAndRemove)
   ASSERT_NE(icewall_->findRow("IO_SOUTH"), nullptr);
   ASSERT_NE(icewall_->findRow("IO_EAST"), nullptr);
   ASSERT_NE(icewall_->findRow("IO_WEST"), nullptr);
-  EXPECT_EQ(icewall_->findRow("IO_WEST")->getOrient(), odb::dbOrientType::MXR90);
+  EXPECT_EQ(icewall_->findRow("IO_WEST")->getOrient(),
+            odb::dbOrientType::MXR90);
   EXPECT_EQ(icewall_->findRow("IO_EAST")->getOrient(), odb::dbOrientType::R90);
   EXPECT_EQ(icewall_->findRow("IO_NORTH")->getOrient(), odb::dbOrientType::MX);
   EXPECT_EQ(icewall_->findRow("IO_SOUTH")->getOrient(), odb::dbOrientType::R0);
@@ -358,13 +384,20 @@ TEST_F(ICeWallTest, FakeSiteIORowsDifferentSitesRotationsRingIndexAndRemove)
   ASSERT_NE(icewall_->findRow("IO_WEST_1"), nullptr);
   ASSERT_NE(icewall_->findRow("IO_EAST_1"), nullptr);
   ASSERT_NE(icewall_->findRow("IO_CORNER_NORTH_WEST_1"), nullptr);
-  EXPECT_EQ(icewall_->findRow("IO_WEST_1")->getOrient(), odb::dbOrientType::R180);
+  EXPECT_EQ(icewall_->findRow("IO_WEST_1")->getOrient(),
+            odb::dbOrientType::R180);
   EXPECT_EQ(icewall_->findRow("IO_EAST_1")->getOrient(), odb::dbOrientType::MX);
 
   // Non-IO row is preserved when removeIORows() runs.
-  odb::dbSite* core_site = makeSite("CORE_SITE", 1000, 2000, odb::dbSiteClass::CORE);
-  makeRow("CORE_ROW_0", core_site, {20000, 20000}, odb::dbOrientType::R0,
-          odb::dbRowDir::HORIZONTAL, 10, 1000);
+  odb::dbSite* core_site
+      = makeSite("CORE_SITE", 1000, 2000, odb::dbSiteClass::CORE);
+  makeRow("CORE_ROW_0",
+          core_site,
+          {20000, 20000},
+          odb::dbOrientType::R0,
+          odb::dbRowDir::HORIZONTAL,
+          10,
+          1000);
   icewall_->removeIORows();
   EXPECT_EQ(icewall_->findRow("IO_NORTH"), nullptr);
   EXPECT_EQ(icewall_->findRow("IO_WEST_1"), nullptr);
@@ -384,8 +417,8 @@ TEST_F(ICeWallTest, PlaceCornerCreatesReusesAndSkipsOverlaps)
   // (leaving pre-existing inst UNPLACED).
   odb::dbBlockage::create(block_, 0, 0, 5000, 5000);
   odb::dbBlockage::create(block_, 92000, 0, 98000, 5000);
-  odb::dbInst* pre_se
-      = odb::dbInst::create(block_, corner_master_, "IO_CORNER_SOUTH_EAST_INST");
+  odb::dbInst* pre_se = odb::dbInst::create(
+      block_, corner_master_, "IO_CORNER_SOUTH_EAST_INST");
 
   getLogger()->redirectStringBegin();
   icewall_->placeCorner(corner_master_, -1);
@@ -393,7 +426,8 @@ TEST_F(ICeWallTest, PlaceCornerCreatesReusesAndSkipsOverlaps)
 
   EXPECT_NE(block_->findInst("IO_CORNER_NORTH_WEST_INST"), nullptr);
   EXPECT_NE(block_->findInst("IO_CORNER_NORTH_EAST_INST"), nullptr);
-  EXPECT_EQ(block_->findInst("IO_CORNER_SOUTH_WEST_INST"), nullptr);  // destroyed
+  EXPECT_EQ(block_->findInst("IO_CORNER_SOUTH_WEST_INST"),
+            nullptr);  // destroyed
   EXPECT_EQ(pre_se->getPlacementStatus(), odb::dbPlacementStatus::UNPLACED);
   EXPECT_NE(log.find("PAD-0045"), std::string::npos);
   EXPECT_NE(log.find("PAD-0046"), std::string::npos);
@@ -411,23 +445,33 @@ TEST_F(ICeWallTest, PlacePadGuardsCreationReuseAndMirrorOnAllSiteShapes)
   odb::dbRow* west = icewall_->findRow("IO_WEST");
 
   // Missing inst with null master -> PAD-0018.
-  EXPECT_LOGGER_ERROR(icewall_->placePad(nullptr, "missing", south, 20000, false),
-                      "PAD-0018");
+  EXPECT_LOGGER_ERROR(
+      icewall_->placePad(nullptr, "missing", south, 20000, false), "PAD-0018");
   // Null row -> PAD-0019.
-  EXPECT_LOGGER_ERROR(icewall_->placePad(pad_master_, "p_norow", nullptr, 0, false),
-                      "PAD-0019");
+  EXPECT_LOGGER_ERROR(
+      icewall_->placePad(pad_master_, "p_norow", nullptr, 0, false),
+      "PAD-0019");
   // Unrecognized row name -> PAD-0029.
-  odb::dbRow* bad_row = makeRow("BAD_ROW", h_site_, {10000, 0},
+  odb::dbRow* bad_row = makeRow("BAD_ROW",
+                                h_site_,
+                                {10000, 0},
                                 odb::dbOrientType::R0,
-                                odb::dbRowDir::HORIZONTAL, 10, 1000);
-  EXPECT_LOGGER_ERROR(icewall_->placePad(pad_master_, "p_bad", bad_row, 10000, false),
-                      "PAD-0029");
+                                odb::dbRowDir::HORIZONTAL,
+                                10,
+                                1000);
+  EXPECT_LOGGER_ERROR(
+      icewall_->placePad(pad_master_, "p_bad", bad_row, 10000, false),
+      "PAD-0029");
 
-  // Create new pad with mirror on South (MY).
+  // Create new pad with mirror on South (MY) and North (MY concat MX == R180).
   icewall_->placePad(pad_master_, "ps0", south, 20000, /*mirror=*/true);
   odb::dbInst* ps0 = block_->findInst("ps0");
   ASSERT_NE(ps0, nullptr);
   EXPECT_EQ(ps0->getOrient(), odb::dbOrientType::MY);
+
+  odb::dbRow* north = icewall_->findRow("IO_NORTH");
+  icewall_->placePad(pad_master_, "pn0", north, 20000, /*mirror=*/true);
+  EXPECT_EQ(block_->findInst("pn0")->getOrient(), odb::dbOrientType::R180);
 
   // Reuse pre-existing unplaced instance with null master, and verify
   // mismatched master triggers PAD-0118.
@@ -451,9 +495,13 @@ TEST_F(ICeWallTest, PlacePadGuardsCreationReuseAndMirrorOnAllSiteShapes)
   // Mirror on West when site height < width (wide horizontal site 10000x1000)
   // -> MX concatenated with row orient.
   odb::dbSite* wide_site = makeSite("WIDE_H", 10000, 1000);
-  odb::dbRow* west_wide = makeRow("IO_WEST_2", wide_site, {0, 10000},
+  odb::dbRow* west_wide = makeRow("IO_WEST_2",
+                                  wide_site,
+                                  {0, 10000},
                                   odb::dbOrientType::R0,
-                                  odb::dbRowDir::VERTICAL, 80, 1000);
+                                  odb::dbRowDir::VERTICAL,
+                                  80,
+                                  1000);
   odb::dbMaster* wide_pad
       = makePadMaster("WIDE_PAD", m3_, {0, 0, 1000, 1000}, 10000, 4000);
   icewall_->placePad(wide_pad, "pw_wide", west_wide, 30000, /*mirror=*/true);
@@ -485,7 +533,9 @@ TEST_F(ICeWallTest, PlacePadsWidthOverflowStrategiesAndFallbacks)
   odb::dbInst* p0 = odb::dbInst::create(block_, pad_master_, "p0");
   odb::dbInst* p1 = odb::dbInst::create(block_, pad_master_, "p1");
   p0->findITerm("PAD")->connect(vdd);
-  placeInst(bump_master_, "b_vdd", {20000, 30000})->findITerm("PAD")->connect(vdd);
+  placeInst(bump_master_, "b_vdd", {20000, 30000})
+      ->findITerm("PAD")
+      ->connect(vdd);
 
   getLogger()->redirectStringBegin();
   icewall_->placePads({p0, p1}, south, PlacementStrategy::BUMP_ALIGNED);
@@ -500,7 +550,9 @@ TEST_F(ICeWallTest, PlacePadsWidthOverflowStrategiesAndFallbacks)
   odb::dbInst::destroy(p1);
 
   odb::dbNet* sig = odb::dbNet::create(block_, "sig_bump");
-  placeInst(bump_master_, "b_sig", {39000, 30000})->findITerm("PAD")->connect(sig);
+  placeInst(bump_master_, "b_sig", {39000, 30000})
+      ->findITerm("PAD")
+      ->connect(sig);
   odb::dbInst* s0 = odb::dbInst::create(block_, pad_master_, "s0");
   s0->findITerm("PAD")->connect(sig);
   icewall_->placePads({s0}, south, PlacementStrategy::DEFAULT);
@@ -584,35 +636,36 @@ TEST_F(ICeWallTest, PlaceBondPadsErrorsTransformAndConnection)
   EXPECT_LOGGER_ERROR(icewall_->placeBondPads(pad_master_, {}), "PAD-0011");
 
   // Bond master with no routing layer (only cut layer) -> PAD-0032.
-  odb::dbMaster* no_route_bond = tst::makeMaster(
-      lib_,
-      "BOND_CUT_ONLY",
-      2000,
-      2000,
-      {{.name = "BP",
-        .io_type = odb::dbIoType::INOUT,
-        .layer = stack_.cut(1),
-        .rect = {0, 0, 1000, 1000}}},
-      odb::dbMasterType::COVER);
+  odb::dbMaster* no_route_bond
+      = tst::makeMaster(lib_,
+                        "BOND_CUT_ONLY",
+                        2000,
+                        2000,
+                        {{.name = "BP",
+                          .io_type = odb::dbIoType::INOUT,
+                          .layer = stack_.cut(1),
+                          .rect = {0, 0, 1000, 1000}}},
+                        odb::dbMasterType::COVER);
   EXPECT_LOGGER_ERROR(icewall_->placeBondPads(no_route_bond, {}), "PAD-0032");
 
   // Valid COVER bondpad with M2 + M3 pins (picks highest routing layer M3).
-  odb::dbMaster* bond = tst::makeMaster(
-      lib_,
-      "BONDPAD",
-      2000,
-      2000,
-      {{.name = "BP",
-        .io_type = odb::dbIoType::INOUT,
-        .layer = m3_,
-        .rect = {0, 0, 2000, 2000}}},
-      odb::dbMasterType::COVER);
+  odb::dbMaster* bond = tst::makeMaster(lib_,
+                                        "BONDPAD",
+                                        2000,
+                                        2000,
+                                        {{.name = "BP",
+                                          .io_type = odb::dbIoType::INOUT,
+                                          .layer = m3_,
+                                          .rect = {0, 0, 2000, 2000}}},
+                                        odb::dbMasterType::COVER);
 
   odb::dbNet* sig = odb::dbNet::create(block_, "bond_sig");
   odb::dbInst* fixed_pad = placeInst(pad_master_, "p_fix", {20000, 0});
   fixed_pad->findITerm("PAD")->connect(sig);
   odb::dbInst* unconn_pad = placeInst(pad_master_, "p_unconn", {30000, 0});
-  odb::dbInst* unfixed_pad = placeInst(pad_master_, "p_unfix", {40000, 0},
+  odb::dbInst* unfixed_pad = placeInst(pad_master_,
+                                       "p_unfix",
+                                       {40000, 0},
                                        odb::dbOrientType::R0,
                                        odb::dbPlacementStatus::PLACED);
 
@@ -639,16 +692,15 @@ TEST_F(ICeWallTest, PlaceBondPadsErrorsTransformAndConnection)
 
 TEST_F(ICeWallTest, PlaceTerminalsFiltersNonTopLayerErrorAndAllowFlag)
 {
-  odb::dbMaster* core_cell = tst::makeMaster(
-      lib_,
-      "CORE_BUF",
-      2000,
-      2000,
-      {{.name = "A",
-        .io_type = odb::dbIoType::INPUT,
-        .layer = m3_,
-        .rect = {0, 0, 1000, 1000}}},
-      odb::dbMasterType::CORE);
+  odb::dbMaster* core_cell = tst::makeMaster(lib_,
+                                             "CORE_BUF",
+                                             2000,
+                                             2000,
+                                             {{.name = "A",
+                                               .io_type = odb::dbIoType::INPUT,
+                                               .layer = m3_,
+                                               .rect = {0, 0, 1000, 1000}}},
+                                             odb::dbMasterType::CORE);
   odb::dbMaster* m2_pad
       = makePadMaster("PAD_M2", m2_, {0, 0, 2000, 2000}, 4000, 10000);
   odb::dbMaster* nogeom_pad = tst::makeMaster(
@@ -664,7 +716,9 @@ TEST_F(ICeWallTest, PlaceTerminalsFiltersNonTopLayerErrorAndAllowFlag)
 
   odb::dbInst* i_core = placeInst(core_cell, "i_core", {0, 0});
   i_core->findITerm("A")->connect(n_core);
-  odb::dbInst* i_unfix = placeInst(pad_master_, "i_unfix", {10000, 0},
+  odb::dbInst* i_unfix = placeInst(pad_master_,
+                                   "i_unfix",
+                                   {10000, 0},
                                    odb::dbOrientType::R0,
                                    odb::dbPlacementStatus::PLACED);
   i_unfix->findITerm("PAD")->connect(n_unfix);
@@ -702,30 +756,52 @@ TEST_F(ICeWallTest, PlaceTerminalsFiltersNonTopLayerErrorAndAllowFlag)
   ASSERT_NE(bt_m2, nullptr);
   EXPECT_EQ((*bt_m2->getBPins().begin()->getBoxes().begin())->getTechLayer(),
             m2_);
+
+  // Multi-layer pad pin with via box (null layer), M3, and M1 to verify
+  // placeTerminals ignores null-layer and lower-level boxes.
+  odb::dbMaster* ml_pad = odb::dbMaster::create(lib_, "PAD_ML");
+  ml_pad->setType(odb::dbMasterType::PAD);
+  ml_pad->setWidth(4000);
+  ml_pad->setHeight(10000);
+  odb::dbMTerm* ml_mt = odb::dbMTerm::create(
+      ml_pad, "PAD", odb::dbIoType::INOUT, odb::dbSigType::SIGNAL);
+  odb::dbMPin* ml_mp = odb::dbMPin::create(ml_mt);
+  odb::dbBox::create(ml_mp, m1_, 0, 0, 1000, 1000);
+  odb::dbBox::create(ml_mp, via(1), 1000, 1000);
+  odb::dbBox::create(ml_mp, m3_, 1000, 4000, 3000, 6000);
+  ml_pad->setFrozen();
+  odb::dbNet* n_ml = odb::dbNet::create(block_, "n_ml");
+  odb::dbInst* i_ml = placeInst(ml_pad, "i_ml", {60000, 0});
+  i_ml->findITerm("PAD")->connect(n_ml);
+  icewall_->placeTerminals({i_ml->findITerm("PAD")}, false);
+  ASSERT_NE(block_->findBTerm("n_ml"), nullptr);
+  EXPECT_EQ(block_->findBTerm("n_ml")->getBPins().begin()->getBBox(),
+            odb::Rect(61000, 4000, 63000, 6000));
 }
 
-TEST_F(ICeWallTest, ConnectByAbutmentPropagatesCreatesRingDestroysSingleAndDetectsShorts)
+TEST_F(ICeWallTest,
+       ConnectByAbutmentPropagatesCreatesRingDestroysSingleAndDetectsShorts)
 {
   makeDefaultRing(-1);
   odb::dbRow* south = icewall_->findRow("IO_SOUTH");
 
   // Pad with full-width horizontal rail pins: VDD on M2 [0,2000]-[4000,3000]
   // and RING on M1 [0,5000]-[4000,6000].
-  odb::dbMaster* abut_pad = tst::makeMaster(
-      lib_,
-      "ABUT_PAD",
-      4000,
-      10000,
-      {{.name = "VDD",
-        .io_type = odb::dbIoType::INOUT,
-        .layer = m2_,
-        .rect = {0, 2000, 4000, 3000},
-        .sig_type = odb::dbSigType::POWER},
-       {.name = "RING",
-        .io_type = odb::dbIoType::INOUT,
-        .layer = m1_,
-        .rect = {0, 5000, 4000, 6000}}},
-      odb::dbMasterType::PAD);
+  odb::dbMaster* abut_pad
+      = tst::makeMaster(lib_,
+                        "ABUT_PAD",
+                        4000,
+                        10000,
+                        {{.name = "VDD",
+                          .io_type = odb::dbIoType::INOUT,
+                          .layer = m2_,
+                          .rect = {0, 2000, 4000, 3000},
+                          .sig_type = odb::dbSigType::POWER},
+                         {.name = "RING",
+                          .io_type = odb::dbIoType::INOUT,
+                          .layer = m1_,
+                          .rect = {0, 5000, 4000, 6000}}},
+                        odb::dbMasterType::PAD);
 
   icewall_->placePad(abut_pad, "a0", south, 10000, false);
   icewall_->placePad(abut_pad, "a1", south, 14000, false);
@@ -741,20 +817,25 @@ TEST_F(ICeWallTest, ConnectByAbutmentPropagatesCreatesRingDestroysSingleAndDetec
   EXPECT_TRUE(ICeWall::getTouchingIterms(a0, far).empty());
   EXPECT_EQ(ICeWall::getTouchingIterms(a0, a1).size(), 2);
 
-  // Connect VDD on a0 (with a BTerm so it has >= 2 connections and isn't
-  // destroyed) and attach a floating 1-pin net to a1/VDD (must be destroyed).
+  // Connect VDD on a2 (right end of chain, with a BTerm so it has >= 2
+  // connections) and attach floating 1-pin nets to both a0/VDD and a1/VDD so
+  // both net0 and net1 single-pin cleanup and reverse propagation (net0==null,
+  // net1!=null) are exercised.
   odb::dbNet* vdd = odb::dbNet::create(block_, "VDD");
   vdd->setSigType(odb::dbSigType::POWER);
   odb::dbBTerm::create(vdd, "VDD");
-  a0->findITerm("VDD")->connect(vdd);
+  a2->findITerm("VDD")->connect(vdd);
 
-  odb::dbNet* single_pin = odb::dbNet::create(block_, "floating_single");
-  a1->findITerm("VDD")->connect(single_pin);
+  odb::dbNet* single_pin0 = odb::dbNet::create(block_, "floating_single0");
+  a0->findITerm("VDD")->connect(single_pin0);
+  odb::dbNet* single_pin1 = odb::dbNet::create(block_, "floating_single1");
+  a1->findITerm("VDD")->connect(single_pin1);
 
   // Leave RING unconnected on all 3 pads -> must synthesize a *_RING net!
   icewall_->connectByAbutment();
 
-  EXPECT_EQ(block_->findNet("floating_single"), nullptr);
+  EXPECT_EQ(block_->findNet("floating_single0"), nullptr);
+  EXPECT_EQ(block_->findNet("floating_single1"), nullptr);
   EXPECT_EQ(a0->findITerm("VDD")->getNet(), vdd);
   EXPECT_EQ(a1->findITerm("VDD")->getNet(), vdd);
   EXPECT_EQ(a2->findITerm("VDD")->getNet(), vdd);
@@ -778,13 +859,22 @@ TEST_F(ICeWallTest, ConnectByAbutmentPropagatesCreatesRingDestroysSingleAndDetec
   EXPECT_LOGGER_ERROR(icewall_->connectByAbutment(), "PAD-0002");
 }
 
-TEST_F(ICeWallTest, RouteRDLNullLayerErrorAndDebugSetters)
+TEST_F(ICeWallTest, RouteRDLNullLayerErrorAndLiveRouterDebugSetters)
 {
   EXPECT_LOGGER_ERROR(icewall_->routeRDL(nullptr, nullptr, nullptr, {}),
                       "PAD-0022");
+  addTrackGrid(m3_, 2000, 48, 2000, 2000, 48, 2000);
   odb::dbNet* n = odb::dbNet::create(block_, "dbg_net");
-  odb::dbInst* p = placeInst(pad_master_, "dbg_pad", {0, 0});
+  odb::dbInst* b = placeInst(bump_master_, "dbg_bump", {10000, 10000});
+  odb::dbInst* p = placeInst(pad_master_, "dbg_pad", {30000, 10000});
+  b->findITerm("PAD")->connect(n);
   p->findITerm("PAD")->connect(n);
+
+  // Call debug setters before and after routeRDL() (when router_ != nullptr).
+  EXPECT_NO_THROW(icewall_->routeRDLDebugNet("dbg_net"));
+  EXPECT_NO_THROW(icewall_->routeRDLDebugPin("dbg_pad/PAD"));
+  icewall_->routeRDL(m3_, nullptr, nullptr, {n});
+  EXPECT_FALSE(n->getSWires().empty());
   EXPECT_NO_THROW(icewall_->routeRDLDebugNet("dbg_net"));
   EXPECT_NO_THROW(icewall_->routeRDLDebugPin("dbg_pad/PAD"));
 }
