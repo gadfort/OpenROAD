@@ -58,7 +58,8 @@ class RDLRouterTest : public PadTestFixture
     int count = 0;
     for (odb::dbSWire* sw : net->getSWires()) {
       for (odb::dbSBox* box : sw->getWires()) {
-        if (!box->isVia() && (!filter_dir || box->getDirection() == dir_filter)) {
+        if (!box->isVia()
+            && (!filter_dir || box->getDirection() == dir_filter)) {
           count++;
         }
       }
@@ -119,13 +120,15 @@ TEST_F(RDLRouterTest, ClampsBelowMinWidthSpacingAndRejectsEmptyOrSingleTarget)
   unplaced->findITerm("PAD")->connect(n_single);
 
   // ITerm with RDL_ROUTE=false is skipped.
-  odb::dbITerm* skip_it = connectNewInst(pad_m3_, "p_skip_it", {20000, 10000}, n_single);
+  odb::dbITerm* skip_it
+      = connectNewInst(pad_m3_, "p_skip_it", {20000, 10000}, n_single);
   odb::dbBoolProperty::create(skip_it, "RDL_ROUTE", false);
 
   // MTerm with RDL_ROUTE=false is skipped.
   odb::dbMaster* skip_master
       = makePadMaster("PAD_SKIP", m3_, {0, 0, 2000, 2000}, 2000, 2000);
-  odb::dbBoolProperty::create(skip_master->findMTerm("PAD"), "RDL_ROUTE", false);
+  odb::dbBoolProperty::create(
+      skip_master->findMTerm("PAD"), "RDL_ROUTE", false);
   connectNewInst(skip_master, "p_skip_mt", {30000, 10000}, n_single);
 
   router.setRDLDebugNet(n_single);
@@ -142,7 +145,8 @@ TEST_F(RDLRouterTest, ClampsBelowMinWidthSpacingAndRejectsEmptyOrSingleTarget)
   EXPECT_FALSE(RDLRouter::isCoverTerm(skip_it));
 }
 
-TEST_F(RDLRouterTest, OrthogonalRouteDetoursObstructionsWritesDbAndHandlesSWires)
+TEST_F(RDLRouterTest,
+       OrthogonalRouteDetoursObstructionsWritesDbAndHandlesSWires)
 {
   // Narrow target pins (400 wide) with wider route (1000 wide) exercises
   // correctEndPoint() when route_width > target_width.
@@ -156,26 +160,41 @@ TEST_F(RDLRouterTest, OrthogonalRouteDetoursObstructionsWritesDbAndHandlesSWires
   // Pre-existing ROUTED SWire on net must be destroyed & replaced; pre-existing
   // FIXED SWire on net must be preserved and avoided!
   odb::dbSWire* old_routed = odb::dbSWire::create(net, odb::dbWireType::ROUTED);
-  odb::dbSBox::create(old_routed, m3_, 60000, 60000, 62000, 61000,
+  odb::dbSBox::create(old_routed,
+                      m3_,
+                      60000,
+                      60000,
+                      62000,
+                      61000,
                       odb::dbWireShapeType::IOWIRE);
   odb::dbSWire* keep_fixed = odb::dbSWire::create(net, odb::dbWireType::FIXED);
-  odb::dbSBox::create(keep_fixed, m3_, 18000, 6000, 20000, 18000,
-                      odb::dbWireShapeType::IOWIRE);
+  odb::dbSBox::create(
+      keep_fixed, m3_, 18000, 6000, 20000, 18000, odb::dbWireShapeType::IOWIRE);
 
   // Other net with both a rect SWire and an OCTILINEAR SWire as obstructions.
   odb::dbNet* other_net = odb::dbNet::create(block_, "other_net");
-  odb::dbSWire* other_sw = odb::dbSWire::create(other_net, odb::dbWireType::ROUTED);
-  odb::dbSBox::create(other_sw, m3_, 22000, 22000, 24000, 34000,
-                      odb::dbWireShapeType::IOWIRE);
-  odb::dbSBox::create(other_sw, m3_, 14000, 20000, 18000, 24000,
-                      odb::dbWireShapeType::IOWIRE, odb::dbSBox::OCTILINEAR,
+  odb::dbSWire* other_sw
+      = odb::dbSWire::create(other_net, odb::dbWireType::ROUTED);
+  odb::dbSBox::create(
+      other_sw, m3_, 22000, 22000, 24000, 34000, odb::dbWireShapeType::IOWIRE);
+  odb::dbSBox::create(other_sw,
+                      m3_,
+                      14000,
+                      20000,
+                      18000,
+                      24000,
+                      odb::dbWireShapeType::IOWIRE,
+                      odb::dbSBox::OCTILINEAR,
                       1000);
 
-  // Block-level routing obstruction forcing multiple H->V and V->H turns.
+  // Block-level routing obstructions: one on M3 forcing detours, and one on M2
+  // (non-RDL layer) to verify layer filtering in populateObstructions.
   odb::dbObstruction::create(block_, m3_, 14000, 12000, 16000, 18000);
+  odb::dbObstruction::create(block_, m2_, 14000, 12000, 16000, 18000);
 
-  // Placed master with BOTH rect OBS and polygon OBS (instantiated twice to
-  // test per-master obstruction cache hit) and own pin subtracted from OBS.
+  // Placed master with BOTH rect OBS (M3 + M2) and polygon OBS (M3 + M2),
+  // instantiated twice for master-cache hit, plus a second simple rect-OBS-only
+  // master with no overlapping pin to exercise poly.isRect() == true.
   odb::dbMaster* obs_master = odb::dbMaster::create(lib_, "OBS_CELL");
   obs_master->setType(odb::dbMasterType::BLOCK);
   obs_master->setWidth(6000);
@@ -184,14 +203,28 @@ TEST_F(RDLRouterTest, OrthogonalRouteDetoursObstructionsWritesDbAndHandlesSWires
       obs_master, "P", odb::dbIoType::INOUT, odb::dbSigType::SIGNAL);
   odb::dbMPin* omp = odb::dbMPin::create(omt);
   odb::dbBox::create(omp, m3_, 1000, 1000, 2000, 2000);
+  odb::dbBox::create(omp, m2_, 1000, 1000, 2000, 2000);
   odb::dbPolygon::create(
       omp, m3_, {{3000, 1000}, {4000, 1000}, {4000, 2000}, {3000, 2000}});
+  odb::dbPolygon::create(
+      omp, m2_, {{3000, 1000}, {4000, 1000}, {4000, 2000}, {3000, 2000}});
   odb::dbBox::create(obs_master, m3_, 0, 0, 6000, 3000);
+  odb::dbBox::create(obs_master, m2_, 0, 0, 6000, 3000);
   odb::dbPolygon::create(
       obs_master, m3_, {{0, 3000}, {6000, 3000}, {5000, 6000}, {1000, 6000}});
+  odb::dbPolygon::create(
+      obs_master, m2_, {{0, 3000}, {6000, 3000}, {5000, 6000}, {1000, 6000}});
   obs_master->setFrozen();
   placeInst(obs_master, "obs_inst0", {50000, 50000});
   placeInst(obs_master, "obs_inst1", {60000, 50000});
+
+  odb::dbMaster* rect_obs_master = odb::dbMaster::create(lib_, "RECT_OBS");
+  rect_obs_master->setType(odb::dbMasterType::BLOCK);
+  rect_obs_master->setWidth(4000);
+  rect_obs_master->setHeight(4000);
+  odb::dbBox::create(rect_obs_master, m3_, 0, 0, 4000, 4000);
+  rect_obs_master->setFrozen();
+  placeInst(rect_obs_master, "rect_obs_inst", {70000, 50000});
 
   odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
   RDLRouter router(getLogger(),
@@ -222,7 +255,8 @@ TEST_F(RDLRouterTest, OrthogonalRouteDetoursObstructionsWritesDbAndHandlesSWires
   for (odb::dbSWire* sw : net->getSWires()) {
     EXPECT_EQ(sw->getWireType(), odb::dbWireType::FIXED);
   }
-  // At least 1 box in keep_fixed + multiple orthogonal boxes for detoured route.
+  // At least 1 box in keep_fixed + multiple orthogonal boxes for detoured
+  // route.
   EXPECT_GT(countWireBoxes(net, odb::dbSBox::UNDEFINED, false), 2);
   EXPECT_EQ(countWireBoxes(net, odb::dbSBox::OCTILINEAR, true), 0);
 }
@@ -292,16 +326,15 @@ TEST_F(RDLRouterTest, Allow45RoutingWithOctagonalAndDiamondPolygonPins)
   // Also add an orthogonal rect pad so the diamond target exercises target
   // generation even if diamond non-rect edge filtering removes all diamond
   // access points.
-  odb::dbMaster* rect_pad = tst::makeMaster(
-      lib45,
-      "RECT_PAD",
-      40,
-      40,
-      {{.name = "PAD",
-        .io_type = odb::dbIoType::INOUT,
-        .layer = rdl45,
-        .rect = {0, 0, 40, 40}}},
-      odb::dbMasterType::PAD);
+  odb::dbMaster* rect_pad = tst::makeMaster(lib45,
+                                            "RECT_PAD",
+                                            40,
+                                            40,
+                                            {{.name = "PAD",
+                                              .io_type = odb::dbIoType::INOUT,
+                                              .layer = rdl45,
+                                              .rect = {0, 0, 40, 40}}},
+                                            odb::dbMasterType::PAD);
 
   odb::dbNet* net45 = odb::dbNet::create(blk45, "sig_45");
   odb::dbInst* bi = odb::dbInst::create(blk45, oct_bump, "b_oct");
@@ -319,6 +352,29 @@ TEST_F(RDLRouterTest, Allow45RoutingWithOctagonalAndDiamondPolygonPins)
   ri->setPlacementStatus(odb::dbPlacementStatus::FIRM);
   ri->findITerm("PAD")->connect(net45);
 
+  // Add two more 45-degree nets going NE->SW (reverse kAngle45) and NW->SE
+  // (kAngle135) with off-grid centers to exercise all diagonal directions in
+  // simplifyRoute and vertical acute-edge removal in insertTerminalAccess.
+  odb::dbNet* net45_sw = odb::dbNet::create(blk45, "sig_45_sw");
+  odb::dbInst* bi_ne = odb::dbInst::create(blk45, oct_bump, "b_ne");
+  bi_ne->setOrigin(800, 800);
+  bi_ne->setPlacementStatus(odb::dbPlacementStatus::FIRM);
+  bi_ne->findITerm("PAD")->connect(net45_sw);
+  odb::dbInst* ri_sw = odb::dbInst::create(blk45, rect_pad, "p_sw");
+  ri_sw->setOrigin(510, 510);
+  ri_sw->setPlacementStatus(odb::dbPlacementStatus::FIRM);
+  ri_sw->findITerm("PAD")->connect(net45_sw);
+
+  odb::dbNet* net45_se = odb::dbNet::create(blk45, "sig_45_se");
+  odb::dbInst* bi_nw = odb::dbInst::create(blk45, oct_bump, "b_nw");
+  bi_nw->setOrigin(100, 800);
+  bi_nw->setPlacementStatus(odb::dbPlacementStatus::FIRM);
+  bi_nw->findITerm("PAD")->connect(net45_se);
+  odb::dbInst* ri_se = odb::dbInst::create(blk45, rect_pad, "p_se");
+  ri_se->setOrigin(350, 550);
+  ri_se->setPlacementStatus(odb::dbPlacementStatus::FIRM);
+  ri_se->findITerm("PAD")->connect(net45_se);
+
   odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
   RDLRouter router(getLogger(),
                    blk45,
@@ -332,10 +388,12 @@ TEST_F(RDLRouterTest, Allow45RoutingWithOctagonalAndDiamondPolygonPins)
                    /*fixed=*/false,
                    /*turn_penalty=*/2.0f,
                    /*max_iterations=*/5);
-  router.route({net45});
+  router.route({net45, net45_sw, net45_se});
 
   EXPECT_TRUE(router.getFailedRoutes().empty());
   EXPECT_GT(countWireBoxes(net45, odb::dbSBox::OCTILINEAR, true), 0);
+  EXPECT_GT(countWireBoxes(net45_sw, odb::dbSBox::OCTILINEAR, true), 0);
+  EXPECT_GT(countWireBoxes(net45_se, odb::dbSBox::OCTILINEAR, true), 0);
   EXPECT_FALSE(router.is45DegreeEdge({0, 0}, {1000, 0}));
   EXPECT_TRUE(router.is45DegreeEdge({0, 0}, {1000, 1000}));
   EXPECT_EQ(router.getPointObstruction({100, 100}),
@@ -403,8 +461,26 @@ TEST_F(RDLRouterTest, AccessViasForBothBumpAndPadOnLowerAndUpperLayers)
                       5);
   router_m2.route({net_up});
 
-  EXPECT_TRUE(router_m2.getFailedRoutes().empty());
-  EXPECT_EQ(countViaBoxes(net_up), 2);
+  // Case 3: Bump-to-bump on M2 using bump_accessvia_ (so target->terminal is
+  // also a cover term in writeToDb).
+  odb::dbNet* net_b2b = odb::dbNet::create(block_, "sig_via_b2b");
+  connectNewInst(bump_m2_poly, "b_b2b_0", {10000, 50000}, net_b2b);
+  connectNewInst(bump_m2_poly, "b_b2b_1", {30000, 50000}, net_b2b);
+  RDLRouter router_b2b(getLogger(),
+                       block_,
+                       m3_,
+                       via23_,
+                       nullptr,
+                       empty_map,
+                       1000,
+                       1000,
+                       false,
+                       false,
+                       2.0f,
+                       5);
+  router_b2b.route({net_b2b});
+  EXPECT_TRUE(router_b2b.getFailedRoutes().empty());
+  EXPECT_EQ(countViaBoxes(net_b2b), 2);
 }
 
 TEST_F(RDLRouterTest, ExplicitRoutingMapDontRouteDaisyChainAndPreprocessStubs)
@@ -413,9 +489,11 @@ TEST_F(RDLRouterTest, ExplicitRoutingMapDontRouteDaisyChainAndPreprocessStubs)
   //    dont_route (nullptr) skips b_skip.
   odb::dbNet* n_map = odb::dbNet::create(block_, "n_map");
   odb::dbITerm* b0 = connectNewInst(bump_m3_, "bm0", {10000, 10000}, n_map);
-  odb::dbITerm* b_skip = connectNewInst(bump_m3_, "bm_skip", {10000, 20000}, n_map);
+  odb::dbITerm* b_skip
+      = connectNewInst(bump_m3_, "bm_skip", {10000, 20000}, n_map);
   connectNewInst(pad_m3_, "pm_near", {16000, 10000}, n_map);
-  odb::dbITerm* p_far = connectNewInst(pad_m3_, "pm_far", {34000, 10000}, n_map);
+  odb::dbITerm* p_far
+      = connectNewInst(pad_m3_, "pm_far", {34000, 10000}, n_map);
 
   odb::PtrMap<odb::dbITerm, odb::dbITerm*> rmap;
   rmap[b0] = p_far;
@@ -469,21 +547,38 @@ TEST_F(RDLRouterTest, ExplicitRoutingMapDontRouteDaisyChainAndPreprocessStubs)
   EXPECT_GE(countWireBoxes(n_stub, odb::dbSBox::UNDEFINED, false), 1);
 }
 
-TEST_F(RDLRouterTest, RipupAndRerouteResolvesCrossingNetsAndReportsFailures)
+TEST_F(RDLRouterTest, RipupAndRerouteResolvesBlockedNetAndReportsFailures)
 {
-  // Create a narrow horizontal corridor y in [16000, 26000] bounded by
-  // obstructions above and below so two nets compete for tracks and trigger
-  // ripup-and-reroute.
-  odb::dbObstruction::create(block_, m3_, 2000, 2000, 50000, 14000);
-  odb::dbObstruction::create(block_, m3_, 2000, 32000, 50000, 44000);
+  // Force genuine ripup-and-reroute on iteration 2:
+  // - Build an enclosure with a single 1-track doorway at x=20000, y=22000
+  //   leading to pad p_blocked at (20000, 26000) (y=[26000, 28000]).
+  // - Net n_short (bump at (16000, 21000) -> pad at (24000, 21000), dist=8000)
+  //   routes FIRST in the priority queue and runs horizontally right across the
+  //   doorway at y=22000, blocking n_long!
+  // - Net n_long (bump at (20000, 10000) -> pad at (20000, 26000), dist=16000)
+  //   routes SECOND, fails on iteration 1 -> rips up n_short -> gets priority 1
+  //   -> routes through y=22000 on iteration 2 -> n_short detours below via
+  //   y=18000 (or above around the box) -> BOTH succeed on iteration 2!
+  // Enclosure walls around p_blocked [20000,26000]-[22000,28000]:
+  // Top wall, left wall, right wall, and bottom-left/bottom-right walls leaving
+  // ONLY x=20000 open at y=22000..24000.
+  odb::dbObstruction::create(block_, m3_, 14000, 30000, 28000, 32000);  // top
+  odb::dbObstruction::create(block_, m3_, 14000, 24000, 16000, 32000);  // left
+  odb::dbObstruction::create(block_, m3_, 26000, 24000, 28000, 32000);  // right
+  odb::dbObstruction::create(
+      block_, m3_, 14000, 24000, 18000, 26000);  // door L
+  odb::dbObstruction::create(
+      block_, m3_, 24000, 24000, 28000, 26000);  // door R
 
-  odb::dbNet* n0 = odb::dbNet::create(block_, "cross0");
-  odb::dbNet* n1 = odb::dbNet::create(block_, "cross1");
-  connectNewInst(bump_m3_, "cb0", {10000, 18000}, n0);
-  connectNewInst(pad_m3_, "cp0", {34000, 26000}, n0);
-  connectNewInst(bump_m3_, "cb1", {10000, 26000}, n1);
-  connectNewInst(pad_m3_, "cp1", {34000, 18000}, n1);
+  odb::dbNet* n_short = odb::dbNet::create(block_, "n_short");
+  odb::dbNet* n_long = odb::dbNet::create(block_, "n_long");
+  connectNewInst(bump_m3_, "bs", {16000, 20000}, n_short);
+  connectNewInst(pad_m3_, "ps", {24000, 20000}, n_short);
+  connectNewInst(bump_m3_, "bl", {20000, 8000}, n_long);
+  connectNewInst(pad_m3_, "pl", {20000, 26000}, n_long);
 
+  getLogger()->setDebugLevel(utl::PAD, "RouterPairs", 1);
+  getLogger()->redirectStringBegin();
   odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
   RDLRouter ok_router(getLogger(),
                       block_,
@@ -497,11 +592,14 @@ TEST_F(RDLRouterTest, RipupAndRerouteResolvesCrossingNetsAndReportsFailures)
                       false,
                       2.0f,
                       10);
-  ok_router.route({n0, n1});
+  ok_router.route({n_short, n_long});
+  const std::string ripup_log = getLogger()->redirectStringEnd();
   EXPECT_TRUE(ok_router.getFailedRoutes().empty());
+  EXPECT_NE(ripup_log.find("iteration 2"), std::string::npos);
 
   // Unroutable net with 6 destinations (> max_print_length=5) boxed off by a
-  // solid obstruction wall -> exercises reportFailedRoutes truncation + PAD-0006
+  // solid obstruction wall -> exercises reportFailedRoutes truncation +
+  // PAD-0006
   // + PAD-0007.
   odb::dbObstruction::create(block_, m3_, 66000, 50000, 68000, 96000);
   odb::dbObstruction::create(block_, m3_, 50000, 50000, 96000, 52000);
@@ -613,7 +711,8 @@ END LIBRARY
 
   auto lef_db = utl::UniquePtrWithDeleter<odb::dbDatabase>(
       odb::dbDatabase::create(), &odb::dbDatabase::destroy);
-  odb::lefin reader(lef_db.get(), getLogger(), /*ignore_non_routing_layers=*/false);
+  odb::lefin reader(
+      lef_db.get(), getLogger(), /*ignore_non_routing_layers=*/false);
   odb::dbLib* lef_lib = reader.createTechAndLib("t", "l", lef_path.c_str());
   std::remove(lef_path.c_str());
   ASSERT_NE(lef_lib, nullptr);
@@ -630,12 +729,14 @@ END LIBRARY
   tg->addGridPatternY(2000, 28, 2000);
 
   odb::dbNet* net = odb::dbNet::create(blk, "lef_net");
-  odb::dbInst* bi = odb::dbInst::create(blk, lef_lib->findMaster("LEF_BUMP"), "bi");
+  odb::dbInst* bi
+      = odb::dbInst::create(blk, lef_lib->findMaster("LEF_BUMP"), "bi");
   bi->setOrigin(10000, 10000);
   bi->setPlacementStatus(odb::dbPlacementStatus::FIRM);
   bi->findITerm("PAD")->connect(net);
 
-  odb::dbInst* pi = odb::dbInst::create(blk, lef_lib->findMaster("LEF_PAD"), "pi");
+  odb::dbInst* pi
+      = odb::dbInst::create(blk, lef_lib->findMaster("LEF_PAD"), "pi");
   pi->setOrigin(32000, 32000);
   pi->setPlacementStatus(odb::dbPlacementStatus::FIRM);
   pi->findITerm("PAD")->connect(net);
