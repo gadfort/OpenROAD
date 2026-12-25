@@ -879,5 +879,225 @@ TEST_F(ICeWallTest, RouteRDLNullLayerErrorAndLiveRouterDebugSetters)
   EXPECT_NO_THROW(icewall_->routeRDLDebugPin("dbg_pad/PAD"));
 }
 
+TEST_F(ICeWallTest, NonZeroDieOriginAsymmetricOffsetsAndNonZeroMasterOrigin)
+{
+  // Block with negative die origin and asymmetric per-edge offsets.
+  auto asym_db = utl::UniquePtrWithDeleter<odb::dbDatabase>(
+      odb::dbDatabase::create(), &odb::dbDatabase::destroy);
+  odb::dbTech* tech = tst::makeTech(asym_db.get(), "t_asym", kDbuPerMicron);
+  odb::dbTechLayer* rdl
+      = tst::addRoutingLayer(tech, "M3", {.width = 1000, .pitch = 2000});
+  rdl->setSpacing(1000);
+  odb::dbLib* lib = tst::makeLib(asym_db.get(), tech, "l_asym");
+  odb::dbBlock* blk
+      = tst::makeBlock(asym_db.get(), tech, {-10000, -5000, 90000, 95000});
+
+  odb::dbSite* io_s = odb::dbSite::create(lib, "IO_S");
+  io_s->setWidth(1000);
+  io_s->setHeight(10000);
+  io_s->setClass(odb::dbSiteClass::PAD);
+  odb::dbSite* cor_s = odb::dbSite::create(lib, "COR_S");
+  cor_s->setWidth(10000);
+  cor_s->setHeight(10000);
+  cor_s->setClass(odb::dbSiteClass::PAD);
+
+  ICeWall wall(asym_db.get(), getLogger());
+  wall.makeIORow(io_s,
+                 io_s,
+                 cor_s,
+                 /*west_offset=*/2000,
+                 /*north_offset=*/3000,
+                 /*east_offset=*/4000,
+                 /*south_offset=*/1000,
+                 odb::dbOrientType::R0,
+                 odb::dbOrientType::R0,
+                 odb::dbOrientType::R0,
+                 -1);
+
+  // Outer IO bounds: xMin = -10000 + 2000 = -8000, yMin = -5000 + 1000 = -4000,
+  // xMax = 90000 - 4000 = 86000, yMax = 95000 - 3000 = 92000.
+  EXPECT_EQ(wall.findRow("IO_CORNER_SOUTH_WEST")->getBBox(),
+            odb::Rect(-8000, -4000, 2000, 6000));
+  EXPECT_EQ(wall.findRow("IO_SOUTH")->getBBox(),
+            odb::Rect(2000, -4000, 76000, 6000));
+  EXPECT_EQ(wall.findRow("IO_NORTH")->getBBox(),
+            odb::Rect(2000, 82000, 76000, 92000));
+  EXPECT_EQ(wall.findRow("IO_WEST")->getBBox(),
+            odb::Rect(-8000, 6000, 2000, 82000));
+  EXPECT_EQ(wall.findRow("IO_EAST")->getBBox(),
+            odb::Rect(76000, 6000, 86000, 82000));
+
+  // Bump master with non-zero LEF ORIGIN (-1000, -1000) -> placement boundary
+  // [1000, 1000]-[5000, 5000] (center (3000, 3000)): verify findTopPin picks
+  // the shape covering the shifted boundary center.
+  odb::dbMaster* orig_bump = odb::dbMaster::create(lib, "ORIG_BUMP");
+  orig_bump->setType(odb::dbMasterType::COVER_BUMP);
+  orig_bump->setWidth(4000);
+  orig_bump->setHeight(4000);
+  orig_bump->setOrigin(-1000, -1000);
+  odb::dbMTerm* bmt = odb::dbMTerm::create(
+      orig_bump, "PAD", odb::dbIoType::INOUT, odb::dbSigType::SIGNAL);
+  odb::dbMPin* bmp = odb::dbMPin::create(bmt);
+  odb::dbBox::create(bmp, rdl, 1000, 1000, 1500, 1500);  // off-center
+  odb::dbBox::create(bmp, rdl, 2500, 2500, 3500, 3500);  // covers (3000, 3000)
+  orig_bump->setFrozen();
+
+  odb::dbNet* bn = odb::dbNet::create(blk, "orig_net");
+  odb::dbInst* bi = odb::dbInst::create(blk, orig_bump, "bi_orig");
+  bi->setOrigin(10000, 10000);
+  bi->setPlacementStatus(odb::dbPlacementStatus::FIRM);
+  wall.assignBump(bi, bn);
+  odb::dbBTerm* bt = blk->findBTerm("orig_net");
+  ASSERT_NE(bt, nullptr);
+  EXPECT_EQ(bt->getBPins().begin()->getBBox(),
+            odb::Rect(12500, 12500, 13500, 13500));
+}
+
+TEST_F(ICeWallTest, MasterTypeSubtypesCoverCrossRejectionMultiPortAndSigTypes)
+{
+  // 1) Cross-rejection between COVER and COVER_BUMP:
+  odb::dbMaster* plain_cover
+      = tst::makeMaster(lib_,
+                        "PLAIN_COVER",
+                        2000,
+                        2000,
+                        {{.name = "BP",
+                          .io_type = odb::dbIoType::INOUT,
+                          .layer = m3_,
+                          .rect = {0, 0, 2000, 2000}}},
+                        odb::dbMasterType::COVER);
+  EXPECT_LOGGER_ERROR(
+      icewall_->makeBumpArray(plain_cover, {0, 0}, 1, 1, 1000, 1000),
+      "PAD-0011");
+  EXPECT_LOGGER_ERROR(icewall_->placeBondPads(bump_master_, {}), "PAD-0011");
+
+  // 2) placeTerminals across all PAD* subtypes (PAD_INPUT, PAD_OUTPUT,
+  //    PAD_POWER, PAD_AREAIO), LOCKED placement status, rotated pad (R90),
+  //    and rejection of COVER / BLOCK masters.
+  const std::vector<std::pair<const char*, odb::dbMasterType>> pad_subtypes = {
+      {"P_IN", odb::dbMasterType::PAD_INPUT},
+      {"P_OUT", odb::dbMasterType::PAD_OUTPUT},
+      {"P_PWR", odb::dbMasterType::PAD_POWER},
+      {"P_AIO", odb::dbMasterType::PAD_AREAIO},
+  };
+  std::vector<odb::dbITerm*> term_list;
+  int x = 10000;
+  for (const auto& [mname, mtype] : pad_subtypes) {
+    odb::dbMaster* m = makePadMaster(
+        mname, m3_, {500, 1000, 1500, 3000}, 4000, 10000, "PAD", mtype);
+    odb::dbNet* net
+        = odb::dbNet::create(block_, (std::string("n_") + mname).c_str());
+    odb::dbInst* inst = placeInst(m,
+                                  (std::string("i_") + mname).c_str(),
+                                  {x, 0},
+                                  odb::dbOrientType::R90,
+                                  odb::dbPlacementStatus::LOCKED);
+    odb::dbITerm* it = inst->findITerm("PAD");
+    it->connect(net);
+    term_list.push_back(it);
+    x += 12000;
+  }
+  odb::dbMaster* blk_master = makePadMaster("BLK_M",
+                                            m3_,
+                                            {0, 0, 1000, 1000},
+                                            4000,
+                                            4000,
+                                            "PAD",
+                                            odb::dbMasterType::BLOCK);
+  odb::dbNet* n_blk = odb::dbNet::create(block_, "n_blk");
+  odb::dbInst* i_blk = placeInst(blk_master, "i_blk", {80000, 80000});
+  i_blk->findITerm("PAD")->connect(n_blk);
+  term_list.push_back(i_blk->findITerm("PAD"));
+
+  icewall_->placeTerminals(term_list, /*allow_non_top_layer=*/false);
+  for (const auto& [mname, mtype] : pad_subtypes) {
+    odb::dbBTerm* bt = block_->findBTerm((std::string("n_") + mname).c_str());
+    ASSERT_NE(bt, nullptr) << "Expected BTerm for " << mname;
+    EXPECT_EQ(bt->getBPins().size(), 1);
+  }
+  EXPECT_EQ(block_->findBTerm("n_blk"), nullptr);  // BLOCK is not a PAD
+
+  // 3) Multi-dbMPin (2 PORTs on 1 dbMTerm) for bump findTopPin & abutment:
+  odb::dbMaster* two_port_bump = odb::dbMaster::create(lib_, "BUMP_2PORT");
+  two_port_bump->setType(odb::dbMasterType::COVER_BUMP);
+  two_port_bump->setWidth(2000);
+  two_port_bump->setHeight(2000);
+  odb::dbMTerm* tpmt = odb::dbMTerm::create(
+      two_port_bump, "PAD", odb::dbIoType::INOUT, odb::dbSigType::SIGNAL);
+  odb::dbMPin* port_m1 = odb::dbMPin::create(tpmt);
+  odb::dbBox::create(port_m1, m1_, 0, 0, 2000, 2000);
+  odb::dbMPin* port_m3 = odb::dbMPin::create(tpmt);
+  odb::dbBox::create(port_m3, m3_, 400, 400, 1600, 1600);
+  two_port_bump->setFrozen();
+
+  // CLOCK net gets a BPin from the 2-port bump's M3 port; GROUND net is
+  // skipped.
+  odb::dbNet* n_clk = odb::dbNet::create(block_, "clk_net");
+  n_clk->setSigType(odb::dbSigType::CLOCK);
+  odb::dbBTerm* bt_clk = odb::dbBTerm::create(n_clk, "clk_net");
+  placeInst(two_port_bump, "b_clk", {20000, 50000})
+      ->findITerm("PAD")
+      ->connect(n_clk);
+
+  odb::dbNet* n_gnd = odb::dbNet::create(block_, "VSS");
+  n_gnd->setSigType(odb::dbSigType::GROUND);
+  odb::dbBTerm* bt_gnd = odb::dbBTerm::create(n_gnd, "VSS");
+  placeInst(two_port_bump, "b_gnd", {30000, 50000})
+      ->findITerm("PAD")
+      ->connect(n_gnd);
+
+  icewall_->makeBTermPinsFromBumps(block_);
+  ASSERT_EQ(bt_clk->getBPins().size(), 1);
+  EXPECT_EQ(bt_clk->getBPins().begin()->getBBox(),
+            odb::Rect(20400, 50400, 21600, 51600));
+  EXPECT_TRUE(bt_gnd->getBPins().empty());
+
+  // 4) placeBondPads on a rotated (MX) pad with non-zero offset and rotated
+  //    bondpad (R90), verifying transform composition and touching connection.
+  makeDefaultRing(-1);
+  odb::dbRow* north = icewall_->findRow("IO_NORTH");
+  icewall_->placePad(pad_master_, "p_north_bp", north, 20000, false);
+  odb::dbInst* pn = block_->findInst("p_north_bp");
+  ASSERT_EQ(pn->getOrient(), odb::dbOrientType::MX);
+  odb::dbNet* n_nbp = odb::dbNet::create(block_, "n_nbp");
+  pn->findITerm("PAD")->connect(n_nbp);
+
+  // Under MX on North row, origin is (20000, 100000) and local pin
+  // [1000,4000]-[3000,6000] maps to [21000,94000]-[23000,96000].
+  // With offset (1000, 6000) under MX -> (21000, 94000); MX.concat(R90) yields
+  // MXR90 ((x,y)->(y,x)), mapping local [0,0]-[2000,2000] directly onto
+  // [21000,94000]-[23000,96000].
+  icewall_->placeBondPads(
+      plain_cover, {pn}, odb::dbOrientType::R90, {1000, 6000}, "ROT_BP_");
+  odb::dbInst* rot_bp = block_->findInst("ROT_BP_p_north_bp");
+  ASSERT_NE(rot_bp, nullptr);
+  EXPECT_EQ(rot_bp->getOrient(), odb::dbOrientType::MXR90);
+  EXPECT_EQ(rot_bp->findITerm("BP")->getNet(), n_nbp);
+  odb::dbBTerm* bt_nbp = block_->findBTerm("n_nbp");
+  ASSERT_NE(bt_nbp, nullptr);
+  EXPECT_EQ(bt_nbp->getBPins().begin()->getBBox(),
+            odb::Rect(21000, 94000, 23000, 96000));
+
+  // 5) Multi-dbMPin abutment: pad with separate left & right dbMPin ports on
+  //    the same dbMTerm connects across neighbors.
+  odb::dbMaster* mp_abut = odb::dbMaster::create(lib_, "MP_ABUT");
+  mp_abut->setType(odb::dbMasterType::PAD);
+  mp_abut->setWidth(4000);
+  mp_abut->setHeight(10000);
+  odb::dbMTerm* amt = odb::dbMTerm::create(
+      mp_abut, "BUS", odb::dbIoType::INOUT, odb::dbSigType::SIGNAL);
+  odb::dbBox::create(odb::dbMPin::create(amt), m2_, 0, 1000, 500, 2000);
+  odb::dbBox::create(odb::dbMPin::create(amt), m2_, 3500, 1000, 4000, 2000);
+  mp_abut->setFrozen();
+
+  odb::dbRow* south = icewall_->findRow("IO_SOUTH");
+  icewall_->placePad(mp_abut, "ma0", south, 60000, false);
+  icewall_->placePad(mp_abut, "ma1", south, 64000, false);
+  EXPECT_EQ(ICeWall::getTouchingIterms(block_->findInst("ma0"),
+                                       block_->findInst("ma1"))
+                .size(),
+            1);
+}
+
 }  // namespace
 }  // namespace pad
