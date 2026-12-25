@@ -271,6 +271,19 @@ cc_test(
 )
 
 cc_test(
+    name = "TestRDLNet",
+    size = "small",
+    srcs = ["cpp/TestRDLNet.cpp"],
+    deps = [
+        ":pad_test_fixture",
+        "//openroad/odb/src/db",
+        "//openroad/pad:pad_internal",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "TestRDLSegment",
     size = "small",
     srcs = ["cpp/TestRDLSegment.cpp"],
