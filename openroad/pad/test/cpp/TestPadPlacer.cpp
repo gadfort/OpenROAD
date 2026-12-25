@@ -403,11 +403,17 @@ TEST_F(PadPlacerTest, UniformAndLinearPlacementWithBlockageShifting)
       getLogger(), block_, {u0, u1, u2}, odb::Direction2D::South, row_south_);
   uniform.place();
 
-  EXPECT_EQ(u0->getBBox()->xMin(), 27000);
-  EXPECT_GE(u1->getBBox()->xMin(), 54000);  // shifted past blockage
-  EXPECT_GT(u2->getBBox()->xMin(), u1->getBBox()->xMax());
+  // Verify exact bboxes, orientations, site alignment, and blockage clearance
+  // for every pad in South row.
+  EXPECT_EQ(u0->getBBox()->getBox(), odb::Rect(27000, 0, 31000, 10000));
+  EXPECT_EQ(u1->getBBox()->getBox(), odb::Rect(54000, 0, 58000, 10000));
+  EXPECT_EQ(u2->getBBox()->getBox(), odb::Rect(69000, 0, 73000, 10000));
   for (odb::dbInst* inst : {u0, u1, u2}) {
     EXPECT_EQ(inst->getPlacementStatus(), odb::dbPlacementStatus::FIRM);
+    EXPECT_EQ(inst->getOrient(), odb::dbOrientType::R0);
+    EXPECT_EQ((inst->getBBox()->xMin() - 10000) % 1000, 0);
+    EXPECT_FALSE(
+        inst->getBBox()->getBox().overlaps(odb::Rect(48000, 0, 54000, 10000)));
   }
 
   // Vertical row (West) in LINEAR mode (max_spacing = 0) with a blockage at
@@ -419,23 +425,29 @@ TEST_F(PadPlacerTest, UniformAndLinearPlacementWithBlockageShifting)
       getLogger(), block_, {w0, w1}, odb::Direction2D::West, row_west_, 0);
   linear_w.place();
 
-  EXPECT_EQ(w0->getBBox()->yMin(), 10000);
-  EXPECT_EQ(w0->getBBox()->yMax(), 14000);
-  EXPECT_GE(w1->getBBox()->yMin(), 18000);  // shifted past vertical blockage
+  EXPECT_EQ(w0->getBBox()->getBox(), odb::Rect(0, 10000, 10000, 14000));
+  EXPECT_EQ(w1->getBBox()->getBox(), odb::Rect(0, 18000, 10000, 22000));
+  for (odb::dbInst* inst : {w0, w1}) {
+    EXPECT_EQ(inst->getPlacementStatus(), odb::dbPlacementStatus::FIRM);
+    EXPECT_EQ(inst->getOrient(), odb::dbOrientType::MXR90);
+  }
 
-  // Also test North row (horizontal) with blockage shift.
+  // Also test North row (horizontal) with blockage shift: 2 pads of width
+  // 4000 in 80000 -> spacing = floor(72000/3/1000)*1000 = 24000 -> un0 wants
+  // x=34000 ([34000,38000]), overlaps blockage [35000,39000], shifts to 39000;
+  // un1 lands at 34000 + 4000 + 24000 = 62000 ([62000,66000]).
   odb::dbBlockage::create(block_, 35000, 90000, 39000, 100000);
   odb::dbInst* un0 = createUnplacedPad(pad_master_, "un0");
   odb::dbInst* un1 = createUnplacedPad(pad_master_, "un1");
   UniformPadPlacer uniform_n(
       getLogger(), block_, {un0, un1}, odb::Direction2D::North, row_north_);
   uniform_n.place();
-  EXPECT_EQ(un0->getPlacementStatus(), odb::dbPlacementStatus::FIRM);
-  EXPECT_EQ(un1->getPlacementStatus(), odb::dbPlacementStatus::FIRM);
-  EXPECT_FALSE(un0->getBBox()->getBox().overlaps(
-      odb::Rect(35000, 90000, 39000, 100000)));
-  EXPECT_FALSE(un1->getBBox()->getBox().overlaps(
-      odb::Rect(35000, 90000, 39000, 100000)));
+  EXPECT_EQ(un0->getBBox()->getBox(), odb::Rect(39000, 90000, 43000, 100000));
+  EXPECT_EQ(un1->getBBox()->getBox(), odb::Rect(62000, 90000, 66000, 100000));
+  for (odb::dbInst* inst : {un0, un1}) {
+    EXPECT_EQ(inst->getPlacementStatus(), odb::dbPlacementStatus::FIRM);
+    EXPECT_EQ(inst->getOrient(), odb::dbOrientType::MX);
+  }
 }
 
 TEST_F(PadPlacerTest, BumpAlignedGroupingMultiBumpSlackUnbumpedAndPadFlip)
@@ -517,17 +529,24 @@ TEST_F(PadPlacerTest, BumpAlignedGroupingMultiBumpSlackUnbumpedAndPadFlip)
   placer.setConnections(conns);
   placer.place();
 
+  // Verify exact bboxes, orientations, and FIRM status for ALL 6 South pads:
   // Unbumped pad sits at row start.
-  EXPECT_EQ(p_unbumped->getBBox()->xMin(), 10000);
-  // Group {p_grp0, p_grp1} (total width 8000) is centered at x = 25000 ->
-  // [21000, 25000] and [25000, 29000].
-  EXPECT_EQ(p_grp0->getBBox()->xMin(), 21000);
-  EXPECT_EQ(p_grp1->getBBox()->xMin(), 25000);
-  // p_multi aligns to closer bump at xCenter=40000 -> [38000, 42000].
-  EXPECT_EQ(p_multi->getBBox()->xMin(), 38000);
-  // p_flip was flipped via MY (R0.flipY() == MY); p_keep restored R0.
+  EXPECT_EQ(p_unbumped->getBBox()->getBox(), odb::Rect(10000, 0, 14000, 10000));
+  // Group {p_grp0, p_grp1} (total width 8000) is centered at x = 25000.
+  EXPECT_EQ(p_grp0->getBBox()->getBox(), odb::Rect(21000, 0, 25000, 10000));
+  EXPECT_EQ(p_grp1->getBBox()->getBox(), odb::Rect(25000, 0, 29000, 10000));
+  // p_multi aligns to closer bump at xCenter=40000.
+  EXPECT_EQ(p_multi->getBBox()->getBox(), odb::Rect(38000, 0, 42000, 10000));
+  // p_flip aligns to closer bump b_fl_l (xCenter=48000) and flips via MY.
+  EXPECT_EQ(p_flip->getBBox()->getBox(), odb::Rect(46000, 0, 50000, 10000));
   EXPECT_EQ(p_flip->getOrient(), odb::dbOrientType::MY);
+  // p_keep aligns to closer bump b_kp_l (xCenter=66000) and restores R0.
+  EXPECT_EQ(p_keep->getBBox()->getBox(), odb::Rect(64000, 0, 68000, 10000));
   EXPECT_EQ(p_keep->getOrient(), odb::dbOrientType::R0);
+  for (odb::dbInst* inst :
+       {p_unbumped, p_grp0, p_grp1, p_multi, p_flip, p_keep}) {
+    EXPECT_EQ(inst->getPlacementStatus(), odb::dbPlacementStatus::FIRM);
+  }
 
   // Also test vertical edge (West) with same-Y group and vertical flip (flipX).
   auto [nv0, nv1, nvf_a, nvf_b]
@@ -594,10 +613,32 @@ TEST_F(PadPlacerTest, BumpAlignedGroupingMultiBumpSlackUnbumpedAndPadFlip)
                                row_north_);
   nplacer.setConnections(nconns);
   nplacer.place();
-  EXPECT_EQ(pn0->getBBox()->xMin(), 21000);
-  EXPECT_EQ(pn1->getBBox()->xMin(), 25000);
+  EXPECT_EQ(pn0->getBBox()->getBox(), odb::Rect(21000, 90000, 25000, 100000));
+  EXPECT_EQ(pn1->getBBox()->getBox(), odb::Rect(25000, 90000, 29000, 100000));
+  EXPECT_EQ(pn_flip->getBBox()->getBox(),
+            odb::Rect(49000, 90000, 53000, 100000));
   EXPECT_EQ(pn_flip->getOrient(),
             odb::dbOrientType(odb::dbOrientType::MX).flipY());
+
+  // Slack (max_travel) clamping on East row: 2 pads (total width 8000) in
+  // 80000 row -> max_travel = 72000. First pad wants bump at yCenter=89000,
+  // so it must clamp to 10000 + 72000 = 82000, leaving [86000, 90000] for
+  // the second pad strictly inside the row.
+  auto [ne0, ne1] = makeNets(block_, "ne0", "ne1");
+  odb::dbITerm* be0 = placeBumpOnNet("be0", {70000, 88000}, ne0);
+  odb::dbInst* pe0 = createUnplacedPad(pad_master_, "pe0");
+  odb::dbInst* pe1 = createUnplacedPad(pad_master_, "pe1");
+  pe0->findITerm("PAD")->connect(ne0);
+  odb::PtrMap<odb::dbInst, odb::PtrSet<odb::dbITerm>> econns;
+  econns[pe0].insert(be0);
+  BumpAlignedPadPlacer eplacer(
+      getLogger(), block_, {pe0, pe1}, odb::Direction2D::East, row_east_);
+  eplacer.setConnections(econns);
+  eplacer.place();
+  EXPECT_EQ(pe0->getBBox()->getBox(), odb::Rect(90000, 82000, 100000, 86000));
+  EXPECT_EQ(pe1->getBBox()->getBox(), odb::Rect(90000, 86000, 100000, 90000));
+  EXPECT_EQ(pe0->getPlacementStatus(), odb::dbPlacementStatus::FIRM);
+  EXPECT_EQ(pe1->getPlacementStatus(), odb::dbPlacementStatus::FIRM);
 }
 
 TEST_F(PadPlacerTest, PlacerPadPlacerPavaSpreadingUnbumpedAndMultiBump)
@@ -634,14 +675,30 @@ TEST_F(PadPlacerTest, PlacerPadPlacerPavaSpreadingUnbumpedAndMultiBump)
   placer.setConnections(conns);
   placer.place();
 
-  // Verify strict non-overlapping left-to-right order inside row_south_.
+  // Verify strict non-overlapping left-to-right order, site alignment, row
+  // bounds, AND bump-proximity/PAVA semantics:
   int prev_xmax = row_south_->getBBox().xMin();
   for (odb::dbInst* inst : insts) {
+    const odb::Rect box = inst->getBBox()->getBox();
     EXPECT_EQ(inst->getPlacementStatus(), odb::dbPlacementStatus::FIRM);
-    EXPECT_GE(inst->getBBox()->xMin(), prev_xmax);
-    EXPECT_LE(inst->getBBox()->xMax(), row_south_->getBBox().xMax());
-    prev_xmax = inst->getBBox()->xMax();
+    EXPECT_EQ(inst->getOrient(), odb::dbOrientType::R0);
+    EXPECT_EQ(box.yMin(), 0);
+    EXPECT_EQ(box.yMax(), 10000);
+    EXPECT_EQ(box.dx(), 4000);
+    EXPECT_EQ((box.xMin() - 10000) % 1000, 0);
+    EXPECT_GE(box.xMin(), prev_xmax);
+    EXPECT_LE(box.xMax(), row_south_->getBBox().xMax());
+    prev_xmax = box.xMax();
   }
+  // p1 and p2 (bumps at 55000 and 35000) pool near 45000; p4 (bumps at 60000
+  // and 70000) settles near 65000; unbumped p0/p3/p5 interpolate cleanly.
+  EXPECT_LE(p0->getBBox()->xMin(), 14000);
+  EXPECT_NEAR(p1->getBBox()->getBox().xCenter(), 43000, 4000);
+  EXPECT_NEAR(p2->getBBox()->getBox().xCenter(), 47000, 4000);
+  EXPECT_GT(p3->getBBox()->xMin(), p2->getBBox()->xMax());
+  EXPECT_LT(p3->getBBox()->xMax(), p4->getBBox()->xMin());
+  EXPECT_NEAR(p4->getBBox()->getBox().xCenter(), 65000, 3000);
+  EXPECT_GE(p5->getBBox()->xMax(), 86000);
 }
 
 TEST_F(PadPlacerTest, PlacerPadPlacerBlockageNearEndsAndTunnelingUpAndDown)
@@ -938,6 +995,20 @@ TEST_F(PadPlacerTest, NonZeroMasterOriginAndPlacementStatusObstructions)
   EXPECT_TRUE(checker.check(c_over_placed));
   EXPECT_FALSE(checker.check(c_over_locked));
   EXPECT_FALSE(checker.check(c_over_cover));
+
+  // Placing a COVER_BUMP via SingleInstPadPlacer adds its pin to
+  // term_obstructions_ (addInstanceObstructions cover branch), blocking a
+  // different-net pad at the same location.
+  odb::dbNet* n_cov0 = odb::dbNet::create(block_, "n_cov0");
+  odb::dbNet* n_cov1 = odb::dbNet::create(block_, "n_cov1");
+  odb::dbInst* cov_inst = createUnplacedPad(bump_master_, "cov_via_placer");
+  cov_inst->findITerm("PAD")->connect(n_cov0);
+  south.place(cov_inst, 60000, odb::dbOrientType::R0);
+  EXPECT_EQ(cov_inst->getPlacementStatus(), odb::dbPlacementStatus::FIRM);
+  odb::dbInst* pad_conflict = createUnplacedPad(pad_master_, "pad_over_cov");
+  pad_conflict->findITerm("PAD")->connect(n_cov1);
+  EXPECT_LOGGER_ERROR(south.place(pad_conflict, 60000, odb::dbOrientType::R0),
+                      "PAD-0001");
 }
 
 TEST_F(PadPlacerTest, RotatedOverlapPolygonsOnNorthWestAndEastRows)
