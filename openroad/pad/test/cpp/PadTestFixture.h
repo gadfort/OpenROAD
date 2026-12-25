@@ -39,6 +39,37 @@ class PadTestFixture : public tst::DbFixture
   odb::dbTechLayer* metal(int level) const { return stack_.metal(level); }
   odb::dbTechVia* via(int level) const { return stack_.via(level); }
 
+  odb::dbSite* makeSite(const char* name,
+                        int width,
+                        int height,
+                        odb::dbSiteClass site_class = odb::dbSiteClass::PAD)
+  {
+    odb::dbSite* site = odb::dbSite::create(lib_, name);
+    site->setWidth(width);
+    site->setHeight(height);
+    site->setClass(site_class);
+    return site;
+  }
+
+  odb::dbRow* makeRow(const char* name,
+                      odb::dbSite* site,
+                      const odb::Point& origin,
+                      odb::dbOrientType orient,
+                      odb::dbRowDir dir,
+                      int num_sites,
+                      int spacing)
+  {
+    return odb::dbRow::create(block_,
+                              name,
+                              site,
+                              origin.x(),
+                              origin.y(),
+                              orient,
+                              dir,
+                              num_sites,
+                              spacing);
+  }
+
   odb::dbMaster* makeBumpMaster(const char* name,
                                 odb::dbTechLayer* pin_layer,
                                 const odb::Rect& pin_rect = {0, 0, 2000, 2000},
@@ -46,37 +77,35 @@ class PadTestFixture : public tst::DbFixture
                                 int height = 2000,
                                 const char* pin_name = "PAD")
   {
-    return tst::makeMaster(
-        lib_,
-        name,
-        width,
-        height,
-        {{.name = pin_name,
-          .io_type = odb::dbIoType::INOUT,
-          .layer = pin_layer,
-          .rect = pin_rect}},
-        odb::dbMasterType::COVER_BUMP);
+    return tst::makeMaster(lib_,
+                           name,
+                           width,
+                           height,
+                           {{.name = pin_name,
+                             .io_type = odb::dbIoType::INOUT,
+                             .layer = pin_layer,
+                             .rect = pin_rect}},
+                           odb::dbMasterType::COVER_BUMP);
   }
 
-  odb::dbMaster* makePadMaster(
-      const char* name,
-      odb::dbTechLayer* pin_layer,
-      const odb::Rect& pin_rect = {0, 0, 2000, 2000},
-      int width = 4000,
-      int height = 8000,
-      const char* pin_name = "PAD",
-      odb::dbMasterType type = odb::dbMasterType::PAD_INOUT)
+  odb::dbMaster* makePadMaster(const char* name,
+                               odb::dbTechLayer* pin_layer,
+                               const odb::Rect& pin_rect = {0, 0, 2000, 2000},
+                               int width = 4000,
+                               int height = 8000,
+                               const char* pin_name = "PAD",
+                               odb::dbMasterType type
+                               = odb::dbMasterType::PAD_INOUT)
   {
-    return tst::makeMaster(
-        lib_,
-        name,
-        width,
-        height,
-        {{.name = pin_name,
-          .io_type = odb::dbIoType::INOUT,
-          .layer = pin_layer,
-          .rect = pin_rect}},
-        type);
+    return tst::makeMaster(lib_,
+                           name,
+                           width,
+                           height,
+                           {{.name = pin_name,
+                             .io_type = odb::dbIoType::INOUT,
+                             .layer = pin_layer,
+                             .rect = pin_rect}},
+                           type);
   }
 
   odb::dbInst* placeInst(odb::dbMaster* master,
