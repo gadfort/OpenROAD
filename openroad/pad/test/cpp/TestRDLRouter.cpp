@@ -768,5 +768,222 @@ END LIBRARY
   EXPECT_GT(countWireBoxes(net, odb::dbSBox::OCTILINEAR, true), 0);
 }
 
+TEST_F(RDLRouterTest, WidthDependentSpacingRuleDenseTracksAndAffirmativeRdlProp)
+{
+  // 1) LEF width-dependent V54 spacing rule: flat spacing is 1000, but for
+  //    width in [2000, 10000] minimum spacing is 3000.
+  odb::dbTechLayerSpacingRule* v54_rule
+      = odb::dbTechLayerSpacingRule::create(m3_);
+  v54_rule->setSpacing(3000);
+  v54_rule->setRange(2000, 10000);
+  ASSERT_EQ(m3_->getSpacing(2500), 3000);
+
+  odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
+  // Requesting spacing=1500 (above flat 1000, but below width-table 3000) must
+  // emit PAD-0004 and clamp spacing_ to 3000!
+  getLogger()->redirectStringBegin();
+  RDLRouter wide_router(getLogger(),
+                        block_,
+                        m3_,
+                        nullptr,
+                        nullptr,
+                        empty_map,
+                        /*width=*/2500,
+                        /*spacing=*/1500,
+                        false,
+                        false,
+                        2.0f,
+                        5);
+  const std::string clamp_log = getLogger()->redirectStringEnd();
+  EXPECT_NE(clamp_log.find("PAD-0004"), std::string::npos);
+  // getPointObstruction uses width_/2 + spacing_ + 1 = 1250 + 3000 + 1 = 4251.
+  EXPECT_EQ(wide_router.getPointObstruction({10000, 10000}),
+            odb::Rect(5749, 5749, 14251, 14251));
+
+  // spacing = 0 defaults to width-table spacing (3000).
+  RDLRouter default_wide(getLogger(),
+                         block_,
+                         m3_,
+                         nullptr,
+                         nullptr,
+                         empty_map,
+                         /*width=*/2500,
+                         /*spacing=*/0,
+                         false,
+                         false,
+                         2.0f,
+                         5);
+  EXPECT_EQ(default_wide.getPointObstruction({10000, 10000}),
+            odb::Rect(5749, 5749, 14251, 14251));
+
+  // 2) Dense sub-pitch track grid filtering (step=500 from origin=0 when
+  //    width=1000, spacing=1000 -> start=501, pitch=1999) + affirmative
+  //    RDL_ROUTE=true property + PLACED/LOCKED statuses.
+  auto dense_db = utl::UniquePtrWithDeleter<odb::dbDatabase>(
+      odb::dbDatabase::create(), &odb::dbDatabase::destroy);
+  odb::dbTech* dt = tst::makeTech(dense_db.get(), "dt", kDbuPerMicron);
+  odb::dbTechLayer* drdl
+      = tst::addRoutingLayer(dt, "M3", {.width = 1000, .pitch = 2000});
+  drdl->setSpacing(1000);
+  odb::dbLib* dl = tst::makeLib(dense_db.get(), dt, "dl");
+  odb::dbBlock* db_blk
+      = tst::makeBlock(dense_db.get(), dt, {0, 0, 40000, 40000});
+  odb::dbTrackGrid* tg = odb::dbTrackGrid::create(db_blk, drdl);
+  tg->addGridPatternX(0, 80, 500);
+  tg->addGridPatternY(0, 80, 500);
+
+  odb::dbMaster* bm = tst::makeMaster(dl,
+                                      "BM",
+                                      2000,
+                                      2000,
+                                      {{.name = "PAD",
+                                        .io_type = odb::dbIoType::INOUT,
+                                        .layer = drdl,
+                                        .rect = {0, 0, 2000, 2000}}},
+                                      odb::dbMasterType::COVER_BUMP);
+  odb::dbMaster* pm = tst::makeMaster(dl,
+                                      "PM",
+                                      2000,
+                                      2000,
+                                      {{.name = "PAD",
+                                        .io_type = odb::dbIoType::INOUT,
+                                        .layer = drdl,
+                                        .rect = {0, 0, 2000, 2000}}},
+                                      odb::dbMasterType::PAD);
+  // Affirmative RDL_ROUTE = true on both MTerm and ITerm must NOT skip.
+  odb::dbBoolProperty::create(pm->findMTerm("PAD"), "RDL_ROUTE", true);
+
+  odb::dbNet* dn = odb::dbNet::create(db_blk, "dense_net");
+  odb::dbInst* bi = odb::dbInst::create(db_blk, bm, "bi");
+  bi->setOrigin(6000, 6000);
+  bi->setPlacementStatus(odb::dbPlacementStatus::LOCKED);
+  bi->findITerm("PAD")->connect(dn);
+
+  odb::dbInst* pi = odb::dbInst::create(db_blk, pm, "pi");
+  pi->setOrigin(26000, 6000);
+  pi->setPlacementStatus(odb::dbPlacementStatus::PLACED);
+  odb::dbITerm* pit = pi->findITerm("PAD");
+  pit->connect(dn);
+  odb::dbBoolProperty::create(pit, "RDL_ROUTE", true);
+
+  // Also verify iterm=true with mterm=false still skips the terminal.
+  odb::dbMaster* pm_skip = tst::makeMaster(dl,
+                                           "PM_SKIP",
+                                           2000,
+                                           2000,
+                                           {{.name = "PAD",
+                                             .io_type = odb::dbIoType::INOUT,
+                                             .layer = drdl,
+                                             .rect = {0, 0, 2000, 2000}}},
+                                           odb::dbMasterType::PAD);
+  odb::dbBoolProperty::create(pm_skip->findMTerm("PAD"), "RDL_ROUTE", false);
+  odb::dbInst* pi_skip = odb::dbInst::create(db_blk, pm_skip, "pi_skip");
+  pi_skip->setOrigin(16000, 26000);
+  pi_skip->setPlacementStatus(odb::dbPlacementStatus::FIRM);
+  odb::dbITerm* pit_skip = pi_skip->findITerm("PAD");
+  pit_skip->connect(dn);
+  odb::dbBoolProperty::create(pit_skip, "RDL_ROUTE", true);
+
+  RDLRouter dense_router(getLogger(),
+                         db_blk,
+                         drdl,
+                         nullptr,
+                         nullptr,
+                         empty_map,
+                         1000,
+                         1000,
+                         false,
+                         false,
+                         2.0f,
+                         5);
+  dense_router.route({dn});
+  EXPECT_TRUE(dense_router.getFailedRoutes().empty());
+  // Only bi and pi were included as routing targets (pi_skip was excluded).
+  EXPECT_EQ(dense_router.getRoutingTargets().at(dn).size(), 2);
+  // Every vertex in the filtered grid must be >= start (501).
+  for (const auto& [v, pt] : dense_router.getVertexMap()) {
+    EXPECT_GE(pt.x(), 501);
+    EXPECT_GE(pt.y(), 501);
+  }
+}
+
+TEST_F(RDLRouterTest, TwoPortBumpRotatedInstancesAndAsymmetricViaEnclosure)
+{
+  // 1) Two-port bump (2 separate dbMPins on one dbMTerm): port L at x=[0,2000]
+  //    and port R at x=[8000,10000]. Router should generate 2 targets for the
+  //    single iterm and route from the closer port (port R) to the pad on
+  //    right.
+  odb::dbMaster* two_port_bump = odb::dbMaster::create(lib_, "BUMP_2PORT");
+  two_port_bump->setType(odb::dbMasterType::COVER_BUMP);
+  two_port_bump->setWidth(10000);
+  two_port_bump->setHeight(2000);
+  odb::dbMTerm* bmt = odb::dbMTerm::create(
+      two_port_bump, "PAD", odb::dbIoType::INOUT, odb::dbSigType::SIGNAL);
+  odb::dbBox::create(odb::dbMPin::create(bmt), m3_, 0, 0, 2000, 2000);
+  odb::dbBox::create(odb::dbMPin::create(bmt), m3_, 8000, 0, 10000, 2000);
+  two_port_bump->setFrozen();
+
+  odb::dbNet* n_2p = odb::dbNet::create(block_, "n_2port");
+  odb::dbInst* bi_2p = placeInst(two_port_bump, "bi_2p", {10000, 10000});
+  odb::dbITerm* bit_2p = bi_2p->findITerm("PAD");
+  bit_2p->connect(n_2p);
+  connectNewInst(pad_m3_, "pi_2p", {32000, 10000}, n_2p);
+
+  // 2) Rotated instances (R90 bump, MX pad on M2, R180 OBS blocker) with an
+  //    asymmetric rectangular via enclosure on M2/M3.
+  odb::dbTechVia* asym_via = odb::dbTechVia::create(tech_, "ASYM_VIA23");
+  odb::dbBox::create(asym_via, m2_, -800, -400, 800, 400);
+  odb::dbBox::create(asym_via, stack_.cut(2), -300, -300, 300, 300);
+  odb::dbBox::create(asym_via, m3_, -800, -400, 800, 400);
+
+  odb::dbMaster* pad_m2_off
+      = makePadMaster("PAD_M2_OFF", m2_, {500, 1000, 2500, 3000}, 4000, 8000);
+  odb::dbNet* n_rot = odb::dbNet::create(block_, "n_rot");
+  odb::dbInst* b_rot
+      = placeInst(bump_m3_, "b_rot", {14000, 40000}, odb::dbOrientType::R90);
+  b_rot->findITerm("PAD")->connect(n_rot);
+  odb::dbInst* p_rot
+      = placeInst(pad_m2_off, "p_rot", {34000, 48000}, odb::dbOrientType::MX);
+  p_rot->findITerm("PAD")->connect(n_rot);
+
+  // Rotated (R180) master OBS placed in between to force detour.
+  odb::dbMaster* rot_obs = odb::dbMaster::create(lib_, "ROT_OBS");
+  rot_obs->setType(odb::dbMasterType::BLOCK);
+  rot_obs->setWidth(4000);
+  rot_obs->setHeight(4000);
+  odb::dbBox::create(rot_obs, m3_, 0, 0, 4000, 4000);
+  rot_obs->setFrozen();
+  placeInst(rot_obs, "obs_r180", {26000, 44000}, odb::dbOrientType::R180);
+
+  odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
+  RDLRouter router(getLogger(),
+                   block_,
+                   m3_,
+                   nullptr,
+                   asym_via,
+                   empty_map,
+                   1000,
+                   1000,
+                   false,
+                   false,
+                   2.0f,
+                   5);
+  router.route({n_2p, n_rot});
+
+  EXPECT_TRUE(router.getFailedRoutes().empty());
+  // 2-port bump produced 2 targets and selected the closer right port
+  // (x=19000).
+  ASSERT_EQ(router.getRoutingTargets().at(n_2p).at(bit_2p).size(), 2);
+  for (const auto& rdl_net : router.getRoutes()) {
+    if (rdl_net->getNet() == n_2p) {
+      ASSERT_EQ(rdl_net->getSegments().size(), 1);
+      EXPECT_EQ(rdl_net->getSegments()[0]->getRouteTargetSource()->center.x(),
+                19000);
+    }
+  }
+  // Rotated pad on M2 received 1 asymmetric via at transformed pin center.
+  EXPECT_EQ(countViaBoxes(n_rot), 1);
+}
+
 }  // namespace
 }  // namespace pad
