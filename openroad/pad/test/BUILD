@@ -257,6 +257,20 @@ cc_library(
 )
 
 cc_test(
+    name = "TestUtilities",
+    size = "small",
+    srcs = ["cpp/TestUtilities.cpp"],
+    deps = [
+        ":pad_test_fixture",
+        "//openroad/odb/src/db",
+        "//openroad/pad:pad_internal",
+        "//openroad/tst:physical_builder",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "TestRDLSegment",
     size = "small",
     srcs = ["cpp/TestRDLSegment.cpp"],
