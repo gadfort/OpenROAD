@@ -137,5 +137,31 @@ TEST_F(UtilitiesTest, MakeSpecialHandlesEmptyNetAndPreservesExistingSupplyType)
   EXPECT_EQ(empty_pwr->getSigType(), odb::dbSigType::POWER);
 }
 
+TEST_F(UtilitiesTest, MakeSpecialDoesNotTreatClockOrAnalogAsSupply)
+{
+  odb::dbMaster* clk_master
+      = makeTypedPinMaster("CLK_PAD", "CLK", odb::dbSigType::CLOCK);
+  odb::dbNet* sig_net = odb::dbNet::create(block_, "clk_sig_net");
+  odb::dbInst* inst = placeInst(clk_master, "u_clk", {0, 0});
+  inst->findITerm("CLK")->connect(sig_net);
+  odb::dbBTerm* bt = odb::dbBTerm::create(sig_net, "clk_port");
+
+  // CLOCK is not a supply sigType, so sig_net remains SIGNAL.
+  Utilities::makeSpecial(sig_net);
+  EXPECT_TRUE(sig_net->isSpecial());
+  EXPECT_TRUE(bt->isSpecial());
+  EXPECT_EQ(sig_net->getSigType(), odb::dbSigType::SIGNAL);
+  EXPECT_EQ(bt->getSigType(), odb::dbSigType::SIGNAL);
+
+  // If the net itself is already CLOCK (with no supply ITerms), CLOCK is
+  // preserved and propagated to BTerms.
+  odb::dbNet* clk_net = odb::dbNet::create(block_, "clk_net");
+  clk_net->setSigType(odb::dbSigType::CLOCK);
+  odb::dbBTerm* clk_bt = odb::dbBTerm::create(clk_net, "clk_port2");
+  Utilities::makeSpecial(clk_net);
+  EXPECT_EQ(clk_net->getSigType(), odb::dbSigType::CLOCK);
+  EXPECT_EQ(clk_bt->getSigType(), odb::dbSigType::CLOCK);
+}
+
 }  // namespace
 }  // namespace pad
