@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026, The OpenROAD Authors
 
+#include <algorithm>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "PadTestFixture.h"
@@ -112,25 +114,75 @@ TEST_F(ICeWallTest, BumpArrayMakeRemoveSingleAndRemoveArrayAndTypeErrors)
   odb::dbInst* non_bump = placeInst(pad_master_, "not_a_bump", {0, 0});
   EXPECT_LOGGER_ERROR(icewall_->removeBump(non_bump), "PAD-0012");
 
-  // Create a 2x3 bump array with custom prefix and a second bump master.
+  // Create a 2x3 bump array (2 rows, 3 cols -> 6 instances) with custom
+  // prefix and a second bump master.
   icewall_->makeBumpArray(bump_master_, {5000, 10000}, 2, 3, 4000, 6000, "B_");
   odb::dbMaster* other_bump
       = makeBumpMaster("BUMP_OTHER", m3_, {0, 0, 1000, 1000}, 1000, 1000);
   icewall_->makeBumpArray(other_bump, {80000, 80000}, 1, 1, 1000, 1000, "OB_");
 
-  odb::dbInst* b_2_1 = block_->findInst("B_2_1");
-  ASSERT_NE(b_2_1, nullptr);
-  EXPECT_EQ(b_2_1->getOrigin(), odb::Point(13000, 16000));
-  EXPECT_EQ(b_2_1->getPlacementStatus(), odb::dbPlacementStatus::FIRM);
+  auto count_master_insts = [this](odb::dbMaster* master) {
+    int count = 0;
+    for (odb::dbInst* inst : block_->getInsts()) {
+      if (inst->getMaster() == master) {
+        count++;
+      }
+    }
+    return count;
+  };
 
-  // Remove single bump.
-  icewall_->removeBump(b_2_1);
+  // Verify every single bump in the 2x3 array exists at its exact coordinate,
+  // with the right master, bbox, orient, and FIRM status.
+  EXPECT_EQ(count_master_insts(bump_master_), 6);
+  EXPECT_EQ(count_master_insts(other_bump), 1);
+  for (int xn = 0; xn < 3; ++xn) {
+    for (int yn = 0; yn < 2; ++yn) {
+      const std::string name
+          = "B_" + std::to_string(xn) + "_" + std::to_string(yn);
+      odb::dbInst* inst = block_->findInst(name.c_str());
+      ASSERT_NE(inst, nullptr) << "Missing bump " << name;
+      const int exp_x = 5000 + xn * 4000;
+      const int exp_y = 10000 + yn * 6000;
+      EXPECT_EQ(inst->getMaster(), bump_master_);
+      EXPECT_EQ(inst->getOrigin(), odb::Point(exp_x, exp_y));
+      EXPECT_EQ(inst->getBBox()->getBox(),
+                odb::Rect(exp_x, exp_y, exp_x + 2000, exp_y + 2000));
+      EXPECT_EQ(inst->getOrient(), odb::dbOrientType::R0);
+      EXPECT_EQ(inst->getPlacementStatus(), odb::dbPlacementStatus::FIRM);
+    }
+  }
+  odb::dbInst* ob_0_0 = block_->findInst("OB_0_0");
+  ASSERT_NE(ob_0_0, nullptr);
+  EXPECT_EQ(ob_0_0->getOrigin(), odb::Point(80000, 80000));
+  EXPECT_EQ(ob_0_0->getMaster(), other_bump);
+
+  // Remove single bump: only B_2_1 is gone, all other 5 remain intact.
+  icewall_->removeBump(block_->findInst("B_2_1"));
   EXPECT_EQ(block_->findInst("B_2_1"), nullptr);
-  EXPECT_NE(block_->findInst("B_0_0"), nullptr);
+  EXPECT_EQ(count_master_insts(bump_master_), 5);
+  for (int xn = 0; xn < 3; ++xn) {
+    for (int yn = 0; yn < 2; ++yn) {
+      if (xn == 2 && yn == 1) {
+        continue;
+      }
+      const std::string name
+          = "B_" + std::to_string(xn) + "_" + std::to_string(yn);
+      EXPECT_NE(block_->findInst(name.c_str()), nullptr);
+    }
+  }
 
-  // Remove bump array for bump_master_ leaves other_bump and non_bump intact.
+  // Remove bump array for bump_master_: all 6 B_* are gone, other_bump and
+  // non_bump remain intact.
   icewall_->removeBumpArray(bump_master_);
-  EXPECT_EQ(block_->findInst("B_0_0"), nullptr);
+  EXPECT_EQ(count_master_insts(bump_master_), 0);
+  for (int xn = 0; xn < 3; ++xn) {
+    for (int yn = 0; yn < 2; ++yn) {
+      const std::string name
+          = "B_" + std::to_string(xn) + "_" + std::to_string(yn);
+      EXPECT_EQ(block_->findInst(name.c_str()), nullptr);
+    }
+  }
+  EXPECT_EQ(count_master_insts(other_bump), 1);
   EXPECT_NE(block_->findInst("OB_0_0"), nullptr);
   EXPECT_NE(block_->findInst("not_a_bump"), nullptr);
 }
@@ -424,18 +476,34 @@ TEST_F(ICeWallTest, PlaceCornerCreatesReusesAndSkipsOverlaps)
   icewall_->placeCorner(corner_master_, -1);
   const std::string log = getLogger()->redirectStringEnd();
 
-  EXPECT_NE(block_->findInst("IO_CORNER_NORTH_WEST_INST"), nullptr);
-  EXPECT_NE(block_->findInst("IO_CORNER_NORTH_EAST_INST"), nullptr);
+  odb::dbInst* nw = block_->findInst("IO_CORNER_NORTH_WEST_INST");
+  odb::dbInst* ne = block_->findInst("IO_CORNER_NORTH_EAST_INST");
+  ASSERT_NE(nw, nullptr);
+  ASSERT_NE(ne, nullptr);
+  EXPECT_EQ(nw->getMaster(), corner_master_);
+  EXPECT_EQ(nw->getOrient(),
+            icewall_->findRow("IO_CORNER_NORTH_WEST")->getOrient());
+  EXPECT_EQ(nw->getBBox()->getBox(),
+            icewall_->findRow("IO_CORNER_NORTH_WEST")->getBBox());
+  EXPECT_EQ(nw->getPlacementStatus(), odb::dbPlacementStatus::FIRM);
+  EXPECT_EQ(ne->getMaster(), corner_master_);
+  EXPECT_EQ(ne->getOrient(),
+            icewall_->findRow("IO_CORNER_NORTH_EAST")->getOrient());
+  EXPECT_EQ(ne->getBBox()->getBox(),
+            icewall_->findRow("IO_CORNER_NORTH_EAST")->getBBox());
+  EXPECT_EQ(ne->getPlacementStatus(), odb::dbPlacementStatus::FIRM);
   EXPECT_EQ(block_->findInst("IO_CORNER_SOUTH_WEST_INST"),
             nullptr);  // destroyed
   EXPECT_EQ(pre_se->getPlacementStatus(), odb::dbPlacementStatus::UNPLACED);
   EXPECT_NE(log.find("PAD-0045"), std::string::npos);
   EXPECT_NE(log.find("PAD-0046"), std::string::npos);
 
-  // Calling again reuses existing NW/NE instances cleanly.
+  // Calling again reuses existing NW/NE instances cleanly (no duplicates).
+  const size_t inst_count_before = block_->getInsts().size();
   icewall_->placeCorner(corner_master_, -1);
-  EXPECT_EQ(block_->findInst("IO_CORNER_NORTH_WEST_INST")->getPlacementStatus(),
-            odb::dbPlacementStatus::FIRM);
+  EXPECT_EQ(block_->getInsts().size(), inst_count_before);
+  EXPECT_EQ(nw->getPlacementStatus(), odb::dbPlacementStatus::FIRM);
+  EXPECT_EQ(ne->getPlacementStatus(), odb::dbPlacementStatus::FIRM);
 }
 
 TEST_F(ICeWallTest, PlacePadGuardsCreationReuseAndMirrorOnAllSiteShapes)
@@ -596,28 +664,89 @@ TEST_F(ICeWallTest, PlaceAndRemoveFillerGreedyOverlappingAndErrorPaths)
   icewall_->placePad(pad_master_, "p_mid", south, 23000, false);
   placeInst(bump_master_, "b_over_row", {30000, 2000});
 
+  auto count_fillers = [this](odb::dbRow* row) {
+    const std::string prefix = "IO_FILL_" + row->getName() + "_";
+    int count = 0;
+    for (odb::dbInst* inst : block_->getInsts()) {
+      if (inst->getName().rfind(prefix, 0) == 0) {
+        count++;
+      }
+    }
+    return count;
+  };
+
+  auto verify_row_filled = [this](odb::dbRow* row, bool allow_overlap) {
+    const bool horiz = row->getDirection() == odb::dbRowDir::HORIZONTAL;
+    const odb::Rect row_box = row->getBBox();
+    const std::string prefix = "IO_FILL_" + row->getName() + "_";
+    std::vector<std::pair<int, int>> spans;
+    int filler_count = 0;
+    for (odb::dbInst* inst : block_->getInsts()) {
+      if (!inst->isFixed() || inst->getMaster()->isCover()) {
+        continue;
+      }
+      const odb::Rect box = inst->getBBox()->getBox();
+      if (!row_box.overlaps(box)) {
+        continue;
+      }
+      if (inst->getName().rfind(prefix, 0) == 0) {
+        filler_count++;
+        EXPECT_EQ(inst->getOrient(), row->getOrient());
+      }
+      spans.emplace_back(horiz ? box.xMin() : box.yMin(),
+                         horiz ? box.xMax() : box.yMax());
+    }
+    ASSERT_GT(filler_count, 0);
+    std::ranges::sort(spans);
+    const int row_lo = horiz ? row_box.xMin() : row_box.yMin();
+    const int row_hi = horiz ? row_box.xMax() : row_box.yMax();
+    EXPECT_EQ(spans.front().first, row_lo);
+    int covered = spans.front().second;
+    for (size_t i = 1; i < spans.size(); ++i) {
+      EXPECT_LE(spans[i].first, covered) << "Gap in row " << row->getName();
+      if (!allow_overlap) {
+        EXPECT_EQ(spans[i].first, covered)
+            << "Unexpected overlap in row " << row->getName();
+      }
+      covered = std::max(covered, spans[i].second);
+    }
+    EXPECT_GE(covered, row_hi);
+    if (!allow_overlap) {
+      EXPECT_EQ(covered, row_hi);
+    }
+  };
+
   // 1) Gap of 13 sites cannot be filled with only fill_2 -> PAD-0030.
   EXPECT_LOGGER_ERROR(icewall_->placeFiller({fill_2}, south), "PAD-0030");
   icewall_->removeFiller(south);
+  EXPECT_EQ(count_fillers(south), 0);
 
-  // 2) Allowing fill_2 in overlapping_masters fills the odd 13-site gap!
+  // 2) Allowing fill_2 in overlapping_masters fills the odd 13-site gap and
+  //    63-site right gap completely (7 + 32 = 39 fill_2 instances).
   icewall_->placeFiller({fill_2, nullptr}, south, {fill_2});
-  EXPECT_NE(block_->findInst("IO_FILL_IO_SOUTH_0_0"), nullptr);
+  EXPECT_EQ(count_fillers(south), 39);
+  verify_row_filled(south, /*allow_overlap=*/true);
   icewall_->removeFiller(south);
-  EXPECT_EQ(block_->findInst("IO_FILL_IO_SOUTH_0_0"), nullptr);
+  EXPECT_EQ(count_fillers(south), 0);
   EXPECT_NE(block_->findInst("p_mid"), nullptr);
 
-  // 3) Greedy multi-width fill on horizontal South row and vertical West row.
+  // 3) Greedy multi-width fill on horizontal South row (13 = 5+5+2+1 -> 4,
+  //    63 = 12*5 + 2 + 1 -> 14 => 18 fillers) and vertical West row (10 = 2*5,
+  //    66 = 13*5 + 1 => 16 fillers), with zero gaps and zero overlaps.
   icewall_->placeFiller({fill_1, fill_5, fill_2}, south);
-  EXPECT_NE(block_->findInst("IO_FILL_IO_SOUTH_0_0"), nullptr);
+  EXPECT_EQ(count_fillers(south), 18);
+  verify_row_filled(south, /*allow_overlap=*/false);
+
   icewall_->placePad(pad_master_, "p_west", west, 20000, false);
   icewall_->placeFiller({fill_5, fill_2, fill_1}, west);
-  EXPECT_NE(block_->findInst("IO_FILL_IO_WEST_0_0"), nullptr);
+  EXPECT_EQ(count_fillers(west), 16);
+  verify_row_filled(west, /*allow_overlap=*/false);
 
-  // Removing South fillers preserves West fillers.
+  // Removing South fillers deletes all 18 South fillers while preserving all
+  // 16 West fillers.
   icewall_->removeFiller(south);
-  EXPECT_EQ(block_->findInst("IO_FILL_IO_SOUTH_0_0"), nullptr);
-  EXPECT_NE(block_->findInst("IO_FILL_IO_WEST_0_0"), nullptr);
+  EXPECT_EQ(count_fillers(south), 0);
+  EXPECT_EQ(count_fillers(west), 16);
 
   // 4) Non-site-aligned pad creating a gap not divisible by site_width (1000)
   //    triggers PAD-0026.
@@ -1010,10 +1139,18 @@ TEST_F(ICeWallTest, MasterTypeSubtypesCoverCrossRejectionMultiPortAndSigTypes)
   term_list.push_back(i_blk->findITerm("PAD"));
 
   icewall_->placeTerminals(term_list, /*allow_non_top_layer=*/false);
+  int exp_x = 10000;
   for (const auto& [mname, mtype] : pad_subtypes) {
     odb::dbBTerm* bt = block_->findBTerm((std::string("n_") + mname).c_str());
     ASSERT_NE(bt, nullptr) << "Expected BTerm for " << mname;
-    EXPECT_EQ(bt->getBPins().size(), 1);
+    ASSERT_EQ(bt->getBPins().size(), 1);
+    odb::dbBPin* bpin = *bt->getBPins().begin();
+    // Under R90 at origin (exp_x, 0), local [500,1000]-[1500,3000] maps to
+    // [exp_x - 3000, 500] - [exp_x - 1000, 1500] on M3.
+    EXPECT_EQ(bpin->getBBox(),
+              odb::Rect(exp_x - 3000, 500, exp_x - 1000, 1500));
+    EXPECT_EQ((*bpin->getBoxes().begin())->getTechLayer(), m3_);
+    exp_x += 12000;
   }
   EXPECT_EQ(block_->findBTerm("n_blk"), nullptr);  // BLOCK is not a PAD
 
