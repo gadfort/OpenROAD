@@ -4562,8 +4562,10 @@ TEST_F(TestPDNViaTech, ViaGeneratorHorizontalRectCutAndSameNetBreak)
   // For horizontal cut (dx=100 > dy=50), x_is_side=true, y_is_side=false:
   //   rule_pitch_x uses y_is_side=false (END-to-END) = 30 -> pitch_x = 100 + 30
   //   rule_pitch_y uses x_is_side=true (SIDE-to-SIDE) = 80 -> pitch_y = 50 + 80
-  const std::map<std::string, uint32_t> index{{"RECT/SIDE", 0},
-                                              {"RECT/END", 1}};
+  const std::map<std::string, uint32_t> index{
+      {"RECT/SIDE", 0},
+      {"RECT/END", 1},
+  };
   auto* same_net = odb::dbTechLayerCutSpacingTableDefRule::create(s.cut);
   same_net->setDefault(0);
   same_net->setSameNet(true);

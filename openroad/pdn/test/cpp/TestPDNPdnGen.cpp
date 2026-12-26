@@ -7,7 +7,6 @@
 // ripUp + repairVias + createSrouteWires, and UPF import (valid + all error
 // paths).
 
-#include <array>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -23,12 +22,14 @@
 #include "gmock/gmock.h"
 #include "grid.h"
 #include "gtest/gtest.h"
+#include "odb/PtrSetMap.h"
 #include "odb/db.h"
 #include "odb/dbTypes.h"
 #include "odb/geom.h"
 #include "odb/lefin.h"
 #include "pdn/PdnGen.hh"
 #include "power_cells.h"
+#include "shape.h"
 #include "spdlog/sinks/ostream_sink.h"
 #include "tst/logger_checks.h"
 #include "tst/physical_builder.h"
@@ -177,7 +178,14 @@ class TestPdnGenSuite : public PdnTest
                      {0, -50, 400, 50});
     }
     master->setFrozen();
-    return {master, ctrl, ack, vdd_sw, vdd_ao, gnd};
+    return {
+        .master = master,
+        .ctrl = ctrl,
+        .ack = ack,
+        .vdd_sw = vdd_sw,
+        .vdd_ao = vdd_ao,
+        .gnd = gnd,
+    };
   }
 
   odb::dbInst* makeBlockInst(const char* master_name,
@@ -200,7 +208,8 @@ class TestPdnGenSuite : public PdnTest
         for (auto [pname, sig] :
              std::vector<std::pair<const char*, odb::dbSigType>>{
                  {"VDD", odb::dbSigType::POWER},
-                 {"VSS", odb::dbSigType::GROUND}}) {
+                 {"VSS", odb::dbSigType::GROUND},
+             }) {
           auto* mt
               = odb::dbMTerm::create(master, pname, odb::dbIoType::INOUT, sig);
           auto* mp = odb::dbMPin::create(mt);
@@ -256,7 +265,7 @@ TEST_F(TestPdnGenSuite, DomainsPowerCellsResetAndReport)
   // Replacing core domain warns PDN-0183.
   vdd_sw_ = makeSpecialNet("VDD_SW", odb::dbSigType::POWER);
   const std::string replace_log
-      = captureLog([&]() { pdn_->setCoreDomain(vdd_, vdd_sw_, vss_, {}); });
+      = captureLog([&] { pdn_->setCoreDomain(vdd_, vdd_sw_, vss_, {}); });
   EXPECT_THAT(replace_log, HasSubstr("PDN-0183"));
   EXPECT_EQ(pdn_->findDomain("Core")->getSwitchedPower(), vdd_sw_);
 
@@ -290,7 +299,7 @@ TEST_F(TestPdnGenSuite, DomainsPowerCellsResetAndReport)
       "PDN-0196");
 
   // report() outputs power cells and domains.
-  const std::string rep = captureLog([&]() { pdn_->report(); });
+  const std::string rep = captureLog([&] { pdn_->report(); });
   EXPECT_THAT(rep, HasSubstr("SW_CELL"));
   EXPECT_THAT(rep, HasSubstr("Core"));
   EXPECT_THAT(rep, HasSubstr("R1"));
@@ -394,7 +403,7 @@ TEST_F(TestPdnGenSuite, GridsFindDummyInstanceReplaceBumpAndExisting)
   EXPECT_TRUE(pdn_->findGrid("ignored_default").empty());
 
   // Another explicit grid on the same instance warns PDN-0182 and is ignored.
-  const std::string dup_log = captureLog([&]() {
+  const std::string dup_log = captureLog([&] {
     pdn_->makeInstanceGrid(core,
                            "dup_explicit",
                            StartsWith::kPower,
@@ -635,7 +644,7 @@ TEST_F(TestPdnGenSuite, BuildTrimCheckSetupWriteToDbRipUpRepairAndSRoute)
   const auto report_path
       = std::filesystem::path(::testing::TempDir()) / "pdn_failed_vias.rpt";
   const std::string write_log = captureLog(
-      [&]() { pdn_->writeToDb(/*add_pins=*/true, report_path.string()); });
+      [&] { pdn_->writeToDb(/*add_pins=*/true, report_path.string()); });
   EXPECT_THAT(write_log, HasSubstr("PDN-0213"));  // VDD_UNUSED has no shapes
   EXPECT_EQ(block()->findBTerm("VDD_UNUSED"), nullptr);
   EXPECT_FALSE(vdd_->getSWires().empty());
@@ -819,7 +828,7 @@ TEST_F(TestPdnGenSuite, ImportUpfValidAndAllErrors)
 
   // Calling setCoreDomain again when UPF_SW_OK already exists warns PDN-0209.
   const std::string dup_sw_log
-      = captureLog([&]() { pdn_->setCoreDomain(vdd_, nullptr, vss_, {}); });
+      = captureLog([&] { pdn_->setCoreDomain(vdd_, nullptr, vss_, {}); });
   EXPECT_THAT(dup_sw_log, HasSubstr("PDN-0209"));
 
   // 8) makeCoreGrid with UPF: empty control_net -> PDN-0236.
@@ -898,7 +907,7 @@ TEST_F(TestPdnGenSuite, ImportUpfValidAndAllErrors)
                                      "STAR",
                                      {}));
   ASSERT_EQ(pdn_->findGrid("g_upf_core").size(), 1);
-  EXPECT_THAT(captureLog([&]() { pdn_->findGrid("g_upf_core")[0]->report(); }),
+  EXPECT_THAT(captureLog([&] { pdn_->findGrid("g_upf_core")[0]->report(); }),
               HasSubstr("UPF_SW_OK"));
 
   // 11) Region UPF domain via dbGroup::getRegion() using a switch with ACK
@@ -939,7 +948,7 @@ TEST_F(TestPdnGenSuite, ImportUpfValidAndAllErrors)
                                      nullptr,
                                      "DAISY",
                                      {}));
-  EXPECT_THAT(captureLog([&]() { pdn_->findGrid("g_upf_reg")[0]->report(); }),
+  EXPECT_THAT(captureLog([&] { pdn_->findGrid("g_upf_reg")[0]->report(); }),
               HasSubstr("UPF_SW_ACK"));
 
   // 12) > 1 power switches on top domain -> PDN-0203.
@@ -1131,7 +1140,8 @@ TEST_F(TestPdnGenSuite, EndToEndObstructionsMultiGridAddPinsFalse)
   for (auto [pname, sig, y0, y1] :
        std::vector<std::tuple<const char*, odb::dbSigType, int, int>>{
            {"VDD", odb::dbSigType::POWER, 400, 1000},
-           {"VSS", odb::dbSigType::GROUND, 1800, 2400}}) {
+           {"VSS", odb::dbSigType::GROUND, 1800, 2400},
+       }) {
     auto* mt = odb::dbMTerm::create(mac_m, pname, odb::dbIoType::INOUT, sig);
     auto* mp = odb::dbMPin::create(mt);
     odb::dbBox::create(mp, m(3), 200, y0, 2800, y1);
@@ -1251,12 +1261,14 @@ TEST_F(TestPdnGenSuite, EndToEndPolygonCoreRingAndStraps)
   for (auto* r : block()->getRows()) {
     odb::dbRow::destroy(r);
   }
-  const odb::Polygon l_die({odb::Point(0, 0),
-                            odb::Point(20000, 0),
-                            odb::Point(20000, 10000),
-                            odb::Point(10000, 10000),
-                            odb::Point(10000, 20000),
-                            odb::Point(0, 20000)});
+  const odb::Polygon l_die({
+      odb::Point(0, 0),
+      odb::Point(20000, 0),
+      odb::Point(20000, 10000),
+      odb::Point(10000, 10000),
+      odb::Point(10000, 20000),
+      odb::Point(0, 20000),
+  });
   block()->setDieArea(l_die);
   for (int i = 0; i < 6; ++i) {
     odb::dbRow::create(
@@ -1680,7 +1692,8 @@ TEST_F(TestPdnGenSuite, EndToEndMacroHaloPrecedenceAsymmetricBlockingAndCutObs)
   for (auto [pname, sig, y0, y1] :
        std::vector<std::tuple<const char*, odb::dbSigType, int, int>>{
            {"VDD", odb::dbSigType::POWER, 500, 1500},
-           {"VSS", odb::dbSigType::GROUND, 2500, 3500}}) {
+           {"VSS", odb::dbSigType::GROUND, 2500, 3500},
+       }) {
     auto* mt = odb::dbMTerm::create(mac_m, pname, odb::dbIoType::INOUT, sig);
     odb::dbBox::create(odb::dbMPin::create(mt), m(3), 500, y0, 3500, y1);
   }
@@ -1885,7 +1898,8 @@ TEST_F(TestPdnGenSuite, EndToEndPolygonMacroHaloBlocksConcaveCornerAllowsNotch)
   for (auto [pname, sig, y0, y1] :
        std::vector<std::tuple<const char*, odb::dbSigType, int, int>>{
            {"VDD", odb::dbSigType::POWER, 400, 1600},
-           {"VSS", odb::dbSigType::GROUND, 2200, 3400}}) {
+           {"VSS", odb::dbSigType::GROUND, 2200, 3400},
+       }) {
     auto* mt = odb::dbMTerm::create(lmac, pname, odb::dbIoType::INOUT, sig);
     odb::dbBox::create(odb::dbMPin::create(mt), m(3), 400, y0, 9600, y1);
   }

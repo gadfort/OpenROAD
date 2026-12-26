@@ -5,12 +5,15 @@
 // conflict with block obstructions, instance obstructions/pins, or signal-net
 // vias, plus reporting and LEF cut-spacing rule handling.
 
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "PdnTest.h"
@@ -578,34 +581,62 @@ TEST_F(TestViaRepair, InstanceOrientationsTransformMasterCutObstructions)
   // For each orientation, compute where [0,0,60,60] inside a 400x200 cell lands
   // when placed at `origin`.
   const std::vector<Case> cases = {
-      {"u_r0", odb::dbOrientType::R0, {1000, 1000}, {1030, 1030}, {1370, 1170}},
-      {"u_r180",
-       odb::dbOrientType::R180,
-       {2000, 1000},
-       {2370, 1170},
-       {2030, 1030}},
-      {"u_my", odb::dbOrientType::MY, {3000, 1000}, {3370, 1030}, {3030, 1170}},
-      {"u_mx", odb::dbOrientType::MX, {4000, 1000}, {4030, 1170}, {4370, 1030}},
-      {"u_r90",
-       odb::dbOrientType::R90,
-       {5000, 1000},
-       {5170, 1030},
-       {5030, 1370}},
-      {"u_r270",
-       odb::dbOrientType::R270,
-       {6000, 1000},
-       {6030, 1370},
-       {6170, 1030}},
-      {"u_mxr90",
-       odb::dbOrientType::MXR90,
-       {7000, 1000},
-       {7030, 1030},
-       {7170, 1370}},
-      {"u_myr90",
-       odb::dbOrientType::MYR90,
-       {8000, 1000},
-       {8170, 1370},
-       {8030, 1030}},
+      {
+          .name = "u_r0",
+          .orient = odb::dbOrientType::R0,
+          .origin = {1000, 1000},
+          .expected_hit = {1030, 1030},
+          .expected_miss = {1370, 1170},
+      },
+      {
+          .name = "u_r180",
+          .orient = odb::dbOrientType::R180,
+          .origin = {2000, 1000},
+          .expected_hit = {2370, 1170},
+          .expected_miss = {2030, 1030},
+      },
+      {
+          .name = "u_my",
+          .orient = odb::dbOrientType::MY,
+          .origin = {3000, 1000},
+          .expected_hit = {3370, 1030},
+          .expected_miss = {3030, 1170},
+      },
+      {
+          .name = "u_mx",
+          .orient = odb::dbOrientType::MX,
+          .origin = {4000, 1000},
+          .expected_hit = {4030, 1170},
+          .expected_miss = {4370, 1030},
+      },
+      {
+          .name = "u_r90",
+          .orient = odb::dbOrientType::R90,
+          .origin = {5000, 1000},
+          .expected_hit = {5170, 1030},
+          .expected_miss = {5030, 1370},
+      },
+      {
+          .name = "u_r270",
+          .orient = odb::dbOrientType::R270,
+          .origin = {6000, 1000},
+          .expected_hit = {6030, 1370},
+          .expected_miss = {6170, 1030},
+      },
+      {
+          .name = "u_mxr90",
+          .orient = odb::dbOrientType::MXR90,
+          .origin = {7000, 1000},
+          .expected_hit = {7030, 1030},
+          .expected_miss = {7170, 1370},
+      },
+      {
+          .name = "u_myr90",
+          .orient = odb::dbOrientType::MYR90,
+          .origin = {8000, 1000},
+          .expected_hit = {8170, 1370},
+          .expected_miss = {8030, 1030},
+      },
   };
 
   odb::dbNet* vdd = makePowerNet("VDD");

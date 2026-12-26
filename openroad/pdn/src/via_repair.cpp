@@ -3,6 +3,7 @@
 
 #include "via_repair.h"
 
+#include <algorithm>
 #include <map>
 #include <set>
 #include <string>
@@ -144,8 +145,7 @@ ViaRepair::LayerViaTree ViaRepair::collectVias()
               continue;
             }
             odb::Rect obs_rect;
-            const int bloat
-                = std::max(0, static_cast<int>(layer->getSpacing()) - 1);
+            const int bloat = std::max(0, layer->getSpacing() - 1);
             via_box.getBox().bloat(bloat, obs_rect);
             vias[layer].insert({obs_rect, wire});
           }

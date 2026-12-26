@@ -2378,7 +2378,7 @@ TEST_F(TestConnect,
   //    PDN-0195!
   {
     Connect connect(grid_, m(1), m(3));
-    connect.setSplitCuts({{m(2), {300, false}}});
+    connect.setSplitCuts({{m(2), {.pitch = 300, .stagger = false}}});
     const odb::Rect rect(1000, 1000, 2600, 1400);
     ShapePtr probe_lower
         = makeShape(1, rect, power_, odb::dbWireShapeType::FOLLOWPIN);
@@ -2519,7 +2519,7 @@ TEST_F(TestConnect,
   //    entries so ground is staggered along Y relative to power!
   {
     Connect connect(grid_, m(2), m(4));
-    connect.setSplitCuts({{m(3), {400, /*stagger=*/true}}});
+    connect.setSplitCuts({{m(3), {.pitch = 400, .stagger = true}}});
     ShapePtr lo_p = makeShape(2, odb::Rect(1000, 0, 1400, 5000), power_);
     ShapePtr hi_p = makeShape(4, odb::Rect(1000, 0, 1400, 5000), power_);
     ShapePtr lo_g = makeShape(2, odb::Rect(1000, 0, 1400, 5000), ground_);

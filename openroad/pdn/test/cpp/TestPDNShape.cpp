@@ -2,8 +2,6 @@
 // Copyright (c) 2025, The OpenROAD Authors
 
 #include <cstddef>
-#include <filesystem>
-#include <fstream>
 #include <memory>
 #include <optional>
 #include <set>
@@ -17,6 +15,7 @@
 #include "gtest/gtest.h"
 #include "odb/db.h"
 #include "odb/dbTypes.h"
+#include "odb/geom.h"
 #include "odb/isotropy.h"
 #include "odb/lefin.h"
 #include "shape.h"
@@ -1249,14 +1248,16 @@ TEST_F(TestShape, WriteToDbBTermOnYEdgesAndPolygonNotchInteriorWalls)
   // Polygon die with top-right notch [5000..10000, 5000..10000] and
   // bottom-left notch [0..2000, 0..2000]: test interior-wall stretching on
   // all 4 normals (+1,0), (0,+1), (-1,0), (0,-1).
-  block()->setDieArea(odb::Polygon({{2000, 0},
-                                    {10000, 0},
-                                    {10000, 5000},
-                                    {5000, 5000},
-                                    {5000, 10000},
-                                    {0, 10000},
-                                    {0, 2000},
-                                    {2000, 2000}}));
+  block()->setDieArea(odb::Polygon({
+      {2000, 0},
+      {10000, 0},
+      {10000, 5000},
+      {5000, 5000},
+      {5000, 10000},
+      {0, 10000},
+      {0, 2000},
+      {2000, 2000},
+  }));
   int wall_idx = 0;
   auto check_wall = [&](const odb::Rect& shape_rect,
                         const odb::Rect& bterm_rect,

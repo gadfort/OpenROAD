@@ -12,6 +12,7 @@
 #include "PdnTest.h"
 #include "domain.h"
 #include "gmock/gmock.h"
+#include "grid.h"
 #include "gtest/gtest.h"
 #include "odb/db.h"
 #include "odb/dbTypes.h"
@@ -539,12 +540,14 @@ TEST_F(TestDomain, GetDomainRegionPolygonDieOverlapMacroFillHolesAndRegionRows)
   EXPECT_FALSE(dr.contains(Region(odb::Rect(3000, 3500, 4000, 4000))));
 
   // 2) Polygon die clipping: L-shaped die cuts [2000..4000, 2000..4000].
-  block()->setDieArea(odb::Polygon({{0, 0},
-                                    {4000, 0},
-                                    {4000, 2000},
-                                    {2000, 2000},
-                                    {2000, 4000},
-                                    {0, 4000}}));
+  block()->setDieArea(odb::Polygon({
+      {0, 0},
+      {4000, 0},
+      {4000, 2000},
+      {2000, 2000},
+      {2000, 4000},
+      {0, 4000},
+  }));
   const Region clipped = d.getDomainRegion();
   EXPECT_FALSE(clipped.contains(Region(odb::Rect(2100, 2100, 3900, 3900))));
   EXPECT_TRUE(clipped.contains(Region(odb::Rect(0, 0, 4000, 2000))));
@@ -725,6 +728,7 @@ TEST_F(TestDomain, GetRowsWithRegionFiltersByOverlap)
                   getLogger());
   const auto rows = d.getRows();
   std::vector<std::string> names;
+  names.reserve(rows.size());
   for (auto* r : rows) {
     names.push_back(r->getName());
   }
@@ -965,8 +969,10 @@ TEST_F(TestDomain, ResetGridsForwardsToEachGrid)
   auto g1 = std::make_unique<TestGrid>(
       &d, "g1", true, std::vector<odb::dbTechLayer*>{});
   auto r1 = std::make_unique<Rings>(
-      g1.get(), Rings::Layer{m1, 200, 100}, Rings::Layer{m2, 200, 100});
-  r1->setOffset({200, 200, 200, 200});
+      g1.get(),
+      Rings::Layer{.layer = m1, .width = 200, .spacing = 100},
+      Rings::Layer{.layer = m2, .width = 200, .spacing = 100});
+  r1->setOffset({.left = 200, .bottom = 200, .right = 200, .top = 200});
   r1->makeShapes({});
   g1->addRing(std::move(r1));
   Grid* p1 = g1.get();

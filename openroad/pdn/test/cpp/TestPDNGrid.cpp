@@ -7,6 +7,7 @@
 // pin blockages), initial/grid-level/detailed/routing obstructions, via making
 // and repair, macro cleanup, bump routing detection, and existing-grid loading.
 
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -14,6 +15,7 @@
 #include <sstream>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "PdnTest.h"
@@ -23,6 +25,7 @@
 #include "grid.h"
 #include "grid_component.h"
 #include "gtest/gtest.h"
+#include "odb/PtrSetMap.h"
 #include "odb/db.h"
 #include "odb/dbTypes.h"
 #include "odb/geom.h"
@@ -41,7 +44,6 @@
 namespace pdn {
 namespace {
 
-using ::testing::ElementsAre;
 using ::testing::HasSubstr;
 using ::testing::Not;
 using ::testing::UnorderedElementsAre;
@@ -259,14 +261,54 @@ TEST_F(TestGridSuite, EdgeSpecTransformUntransformAndAxisMirrorCoverAllOrients)
     bool my;
   };
   const std::vector<Case> cases = {
-      {odb::dbOrientType::R0, {10, 20, 30, 40}, false, false},
-      {odb::dbOrientType::MY, {30, 20, 10, 40}, true, false},
-      {odb::dbOrientType::MX, {10, 40, 30, 20}, false, true},
-      {odb::dbOrientType::R180, {30, 40, 10, 20}, true, true},
-      {odb::dbOrientType::R90, {40, 10, 20, 30}, false, false},
-      {odb::dbOrientType::MXR90, {20, 10, 40, 30}, true, false},
-      {odb::dbOrientType::MYR90, {40, 30, 20, 10}, false, true},
-      {odb::dbOrientType::R270, {20, 30, 40, 10}, true, true},
+      {
+          .orient = odb::dbOrientType::R0,
+          .transformed = {.left = 10, .bottom = 20, .right = 30, .top = 40},
+          .mx = false,
+          .my = false,
+      },
+      {
+          .orient = odb::dbOrientType::MY,
+          .transformed = {.left = 30, .bottom = 20, .right = 10, .top = 40},
+          .mx = true,
+          .my = false,
+      },
+      {
+          .orient = odb::dbOrientType::MX,
+          .transformed = {.left = 10, .bottom = 40, .right = 30, .top = 20},
+          .mx = false,
+          .my = true,
+      },
+      {
+          .orient = odb::dbOrientType::R180,
+          .transformed = {.left = 30, .bottom = 40, .right = 10, .top = 20},
+          .mx = true,
+          .my = true,
+      },
+      {
+          .orient = odb::dbOrientType::R90,
+          .transformed = {.left = 40, .bottom = 10, .right = 20, .top = 30},
+          .mx = false,
+          .my = false,
+      },
+      {
+          .orient = odb::dbOrientType::MXR90,
+          .transformed = {.left = 20, .bottom = 10, .right = 40, .top = 30},
+          .mx = true,
+          .my = false,
+      },
+      {
+          .orient = odb::dbOrientType::MYR90,
+          .transformed = {.left = 40, .bottom = 30, .right = 20, .top = 10},
+          .mx = false,
+          .my = true,
+      },
+      {
+          .orient = odb::dbOrientType::R270,
+          .transformed = {.left = 20, .bottom = 30, .right = 40, .top = 10},
+          .mx = true,
+          .my = true,
+      },
   };
 
   for (const auto& c : cases) {
@@ -288,6 +330,7 @@ TEST_F(TestGridSuite, EdgeSpecTransformUntransformAndAxisMirrorCoverAllOrients)
   }
 
   // Fallback for out-of-range orient value.
+  // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
   const auto invalid_orient = static_cast<odb::dbOrientType::Value>(99);
   const EdgeSpec fallback = spec.transform(invalid_orient);
   EXPECT_EQ(fallback.left, 10);
@@ -300,6 +343,7 @@ TEST_F(TestGridSuite, EdgeSpecTransformUntransformAndAxisMirrorCoverAllOrients)
   EXPECT_EQ(Grid::typeToString(Grid::kInstance), "Instance");
   EXPECT_EQ(Grid::typeToString(Grid::kExisting), "Existing");
   EXPECT_EQ(Grid::typeToString(Grid::kDummy), "Dummy");
+  // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
   EXPECT_EQ(Grid::typeToString(static_cast<Grid::Type>(99)), "Unknown");
 }
 
@@ -324,9 +368,11 @@ TEST_F(TestGridSuite, GridAccessorsConnectsRingAreaReachReportAndReset)
 
   // Add ring and straps and connects.
   auto ring = std::make_unique<TestableRing>(
-      &grid, Rings::Layer{m(3), 400, 200}, Rings::Layer{m(4), 400, 200});
+      &grid,
+      Rings::Layer{.layer = m(3), .width = 400, .spacing = 200},
+      Rings::Layer{.layer = m(4), .width = 400, .spacing = 200});
   TestableRing* ring_ptr = ring.get();
-  ring->setOffset({400, 400, 400, 400});
+  ring->setOffset({.left = 400, .bottom = 400, .right = 400, .top = 400});
   ring->setNets({vdd_});
   ring->makeShapes({});
   grid.addRing(std::move(ring));
@@ -770,7 +816,8 @@ TEST_F(TestGridSuite, MakeInitialObstructionsAndShapesClassifyAllDbEntities)
        std::vector<std::tuple<const char*, odb::dbMasterType, int, int>>{
            {"CORNER_TR", odb::dbMasterType::ENDCAP_TOPRIGHT, 19000, 19000},
            {"CORNER_BL", odb::dbMasterType::ENDCAP_BOTTOMLEFT, 0, 0},
-           {"CORNER_BR", odb::dbMasterType::ENDCAP_BOTTOMRIGHT, 19000, 0}}) {
+           {"CORNER_BR", odb::dbMasterType::ENDCAP_BOTTOMRIGHT, 19000, 0},
+       }) {
     auto* cm = odb::dbMaster::create(lib(), name);
     cm->setType(mtype);
     cm->setWidth(1000);
@@ -965,8 +1012,10 @@ TEST_F(TestGridSuite, CoreGridFollowPinOverhangRegionObsAndCleanupShapes)
             grid.getDomainBoundary());
 
   auto ring = std::make_unique<Rings>(
-      &grid, Rings::Layer{m(3), 400, 200}, Rings::Layer{m(4), 400, 200});
-  ring->setOffset({200, 200, 200, 200});
+      &grid,
+      Rings::Layer{.layer = m(3), .width = 400, .spacing = 200},
+      Rings::Layer{.layer = m(4), .width = 400, .spacing = 200});
+  ring->setOffset({.left = 200, .bottom = 200, .right = 200, .top = 200});
   grid.addRing(std::move(ring));
   grid.addConnect(std::make_unique<Connect>(&grid, m(1), m(3)));
 
@@ -1030,8 +1079,10 @@ TEST_F(TestGridSuite, CoreGridSetupDirectConnectConnectsPlacedPads)
 
   CoreGrid cg(domain_.get(), "CorePad", true, {});
   auto ring = std::make_unique<Rings>(
-      &cg, Rings::Layer{m(3), 400, 200}, Rings::Layer{m(4), 400, 200});
-  ring->setOffset({200, 200, 200, 200});
+      &cg,
+      Rings::Layer{.layer = m(3), .width = 400, .spacing = 200},
+      Rings::Layer{.layer = m(4), .width = 400, .spacing = 200});
+  ring->setOffset({.left = 200, .bottom = 200, .right = 200, .top = 200});
   cg.addRing(std::move(ring));
   cg.addConnect(std::make_unique<Connect>(&cg, m(3), m(4)));
 
@@ -1092,12 +1143,12 @@ TEST_F(TestGridSuite, InstanceGridDefHardSoftHaloBoundariesAndValidation)
   EXPECT_THAT(rpt, HasSubstr("Top: 0.4000"));
 
   // Explicit addHalo overrides the DEF hard halo (remapped through MY).
-  ig.addHalo({50, 150, 250, 350});
+  ig.addHalo({.left = 50, .bottom = 150, .right = 250, .top = 350});
   EXPECT_EQ(ig.getGridArea(), odb::Rect(5750, 5850, 8050, 8350));
 
   // Negative halo shrinks getGridArea() (rect_is_min=false), while
   // getInstanceObstructions() clamps to the raw box (rect_is_min=true).
-  ig.addHalo({-100, -100, -100, -100});
+  ig.addHalo({.left = -100, .bottom = -100, .right = -100, .top = -100});
   EXPECT_EQ(ig.getGridArea(), odb::Rect(6100, 6100, 7900, 7900));
 
   // Soft DEF halo (is_soft=true) MUST be ignored by InstanceGrid!
@@ -1115,18 +1166,20 @@ TEST_F(TestGridSuite, InstanceGridDefHardSoftHaloBoundariesAndValidation)
   EXPECT_EQ(ig_soft.getGridArea(), odb::Rect(10000, 10000, 12000, 12000));
   EXPECT_NO_THROW(ig_soft.checkSetup());
   // Soft DEF halo + explicit addHalo uses the explicit halo.
-  ig_soft.addHalo({50, 60, 70, 80});
+  ig_soft.addHalo({.left = 50, .bottom = 60, .right = 70, .top = 80});
   EXPECT_EQ(ig_soft.getGridArea(), odb::Rect(9950, 9940, 12070, 12080));
 
   // Hard DEF halo verified across all remaining orientations (R90, R270, MX,
   // R180, MXR90, MYR90): dbInst::getTransformedHalo() must match EdgeSpec.
-  const EdgeSpec def_h{100, 200, 300, 400};
-  for (odb::dbOrientType orient : {odb::dbOrientType::R90,
-                                   odb::dbOrientType::R270,
-                                   odb::dbOrientType::MX,
-                                   odb::dbOrientType::R180,
-                                   odb::dbOrientType::MXR90,
-                                   odb::dbOrientType::MYR90}) {
+  const EdgeSpec def_h{.left = 100, .bottom = 200, .right = 300, .top = 400};
+  for (odb::dbOrientType orient : {
+           odb::dbOrientType::R90,
+           odb::dbOrientType::R270,
+           odb::dbOrientType::MX,
+           odb::dbOrientType::R180,
+           odb::dbOrientType::MXR90,
+           odb::dbOrientType::MYR90,
+       }) {
     odb::dbInst* oi
         = makeMacroInst("M_HALO",
                         (std::string("u_def_") + orient.getString()).c_str(),
@@ -1215,7 +1268,7 @@ TEST_F(TestGridSuite,
   // ignored -> "and 5 other row(s)"). Under R90, untransform(R90) =
   // transform(R270) maps placed {400, 300, 600, 350} -> master {300, 600, 350,
   // 400} = "0.3000 0.6000 0.3500 0.4000"!
-  ig.addHalo({1000, 1000, 1000, 1000});
+  ig.addHalo({.left = 1000, .bottom = 1000, .right = 1000, .top = 1000});
   const std::string err_r90
       = captureLog([&] { EXPECT_LOGGER_ERROR(ig.checkSetup(), "PDN-0008"); });
   EXPECT_THAT(err_r90, HasSubstr("and 5 other row(s)"));
@@ -1233,14 +1286,14 @@ TEST_F(TestGridSuite,
                                        m(3),
                                        odb::dbOrientType::R270);
   InstanceGrid ig270(domain_.get(), "HaloErr270", true, inst270, {});
-  ig270.addHalo({1000, 1000, 1000, 1000});
+  ig270.addHalo({.left = 1000, .bottom = 1000, .right = 1000, .top = 1000});
   const std::string err_r270 = captureLog(
       [&] { EXPECT_LOGGER_ERROR(ig270.checkSetup(), "PDN-0008"); });
   EXPECT_THAT(err_r270, HasSubstr("0.3500 0.4000 0.3000 0.6000"));
   odb::dbInst::destroy(inst270);
 
   // Small halo (100) clears every outside row -> passes.
-  ig.addHalo({100, 100, 100, 100});
+  ig.addHalo({.left = 100, .bottom = 100, .right = 100, .top = 100});
   EXPECT_NO_THROW(ig.checkSetup());
 
   // COVER macro with large halo overlapping rows MUST NOT error PDN-0008
@@ -1258,7 +1311,7 @@ TEST_F(TestGridSuite,
   u_cov->setPlacementStatus(odb::dbPlacementStatus::FIRM);
   u_cov->findITerm("VDD")->connect(vdd_);
   InstanceGrid ig_cov(domain_.get(), "CovHalo", true, u_cov, {});
-  ig_cov.addHalo({1000, 1000, 1000, 1000});
+  ig_cov.addHalo({.left = 1000, .bottom = 1000, .right = 1000, .top = 1000});
   EXPECT_NO_THROW(ig_cov.checkSetup());
 
   // L-shaped OVERLAP polygon macro in checkHalo(): a row sitting inside the
@@ -1293,9 +1346,9 @@ TEST_F(TestGridSuite,
   // walls x=6000 and y=6000).
   addCoreRow("R_NOTCH", 7000, 7000, 2000, 1000);
   InstanceGrid ig_l(domain_.get(), "LHalo", true, u_lmac, {});
-  ig_l.addHalo({500, 500, 500, 500});
+  ig_l.addHalo({.left = 500, .bottom = 500, .right = 500, .top = 500});
   EXPECT_NO_THROW(ig_l.checkSetup());
-  ig_l.addHalo({1500, 1500, 1500, 1500});
+  ig_l.addHalo({.left = 1500, .bottom = 1500, .right = 1500, .top = 1500});
   EXPECT_LOGGER_ERROR(ig_l.checkSetup(), "PDN-0008");
 }
 
@@ -1370,7 +1423,12 @@ TEST_F(TestGridSuite,
   // - M1 (H) SIG pin [5900..6000, 5000..5100]: bloated by spacing 100 ->
   //   [5800..6100, 4900..5200], then H halo adds left=50, right=250 ->
   //   [5750, 4900, 6350, 5200].
-  const InstanceGrid::Halo placed_halo{50, 300, 250, 40};
+  const InstanceGrid::Halo placed_halo{
+      .left = 50,
+      .bottom = 300,
+      .right = 250,
+      .top = 40,
+  };
   ShapeVectorMap iobs
       = InstanceGrid::getInstanceObstructions(inst, placed_halo);
   ASSERT_EQ(iobs[m(1)].size(), 3u);
@@ -1387,8 +1445,8 @@ TEST_F(TestGridSuite,
 
   // Negative halo in getInstanceObstructions clamps (rect_is_min=true) so M1
   // OBS stays at least spacing-bloated [5500, 5100, 6000, 5900], never shrunk.
-  ShapeVectorMap neg_obs
-      = InstanceGrid::getInstanceObstructions(inst, {-500, -500, -500, -500});
+  ShapeVectorMap neg_obs = InstanceGrid::getInstanceObstructions(
+      inst, {.left = -500, .bottom = -500, .right = -500, .top = -500});
   bool found_clamped_obs = false;
   for (const auto& s : neg_obs[m(1)]) {
     if (s->getRect() == odb::Rect(5500, 5100, 6000, 5900)) {
@@ -1402,12 +1460,14 @@ TEST_F(TestGridSuite,
   // ring reach AND wrapped instance OBS.
   // Master-frame halo {300, 250, 40, 50} transforms under R90 to placed_halo
   // {50, 300, 250, 40}.
-  ig.addHalo({300, 250, 40, 50});
+  ig.addHalo({.left = 300, .bottom = 250, .right = 40, .top = 50});
   auto s3 = std::make_unique<SeededStrap>(&ig, m(3), 200);
   ig.addStrap(std::move(s3));
   auto r34 = std::make_unique<Rings>(
-      &ig, Rings::Layer{m(3), 200, 100}, Rings::Layer{m(4), 200, 100});
-  r34->setOffset({100, 100, 100, 100});
+      &ig,
+      Rings::Layer{.layer = m(3), .width = 200, .spacing = 100},
+      Rings::Layer{.layer = m(4), .width = 200, .spacing = 100});
+  r34->setOffset({.left = 100, .bottom = 100, .right = 100, .top = 100});
   ig.addRing(std::move(r34));
   ShapeVectorMap gobs;
   ig.getGridLevelObstructions(gobs);
@@ -1680,7 +1740,9 @@ TEST_F(TestGridSuite,
 
   // Adding rings or straps to ExistingGrid errors PDN-0188.
   auto ring = std::make_unique<Rings>(
-      &eg, Rings::Layer{m(3), 400, 200}, Rings::Layer{m(4), 400, 200});
+      &eg,
+      Rings::Layer{.layer = m(3), .width = 400, .spacing = 200},
+      Rings::Layer{.layer = m(4), .width = 400, .spacing = 200});
   EXPECT_LOGGER_ERROR(eg.addRing(std::move(ring)), "PDN-0188");
   auto strap = std::make_unique<SeededStrap>(&eg, m(3), 400);
   EXPECT_LOGGER_ERROR(eg.addStrap(std::move(strap)), "PDN-0188");
@@ -1930,7 +1992,7 @@ TEST_F(TestGridSuite, InstanceGridMakeShapesAndMacroObsAndCleanupPartialOverlap)
   inst->setPlacementStatus(odb::dbPlacementStatus::FIRM);
 
   InstanceGrid ig(domain_.get(), "MakeMacro", true, inst, {});
-  ig.addHalo({200, 200, 200, 200});
+  ig.addHalo({.left = 200, .bottom = 200, .right = 200, .top = 200});
   EXPECT_EQ(ig.getGridArea(), odb::Rect(5800, 5800, 10200, 10200));
 
   auto s3 = std::make_unique<SeededStrap>(&ig, m(3), 200);
@@ -1941,8 +2003,8 @@ TEST_F(TestGridSuite, InstanceGridMakeShapesAndMacroObsAndCleanupPartialOverlap)
 
   // Global shapes + obstructions -> exercises InstanceGrid::getIntersections,
   // connectUnreachedPins, and getInstanceObstructions with master OBS.
-  ShapeVectorMap inst_obs
-      = InstanceGrid::getInstanceObstructions(inst, {100, 100, 100, 100});
+  ShapeVectorMap inst_obs = InstanceGrid::getInstanceObstructions(
+      inst, {.left = 100, .bottom = 100, .right = 100, .top = 100});
   EXPECT_FALSE(inst_obs[m(1)].empty());
   EXPECT_FALSE(inst_obs[m(2)].empty());
 
@@ -2008,7 +2070,9 @@ TEST_F(TestGridSuite, PolygonCoreRingReachAndOverlapMacroLefRoundTrip)
 
   CoreGrid lcg(domain_.get(), "LCore", true, {});
   auto lring = std::make_unique<Rings>(
-      &lcg, Rings::Layer{m(3), 400, 200}, Rings::Layer{m(4), 400, 200});
+      &lcg,
+      Rings::Layer{.layer = m(3), .width = 400, .spacing = 200},
+      Rings::Layer{.layer = m(4), .width = 400, .spacing = 200});
   lring->setNets({vdd_});
   lring->makeShapes({});
   lcg.addRing(std::move(lring));
@@ -2147,9 +2211,13 @@ TEST_F(TestGridSuite, GridMakeViasObsOverlapAndRingReach)
   // 1) Grid::makeVias & getIntersections & writeToDb:
   CoreGrid cg(domain_.get(), "gap_grid", false, {});
   auto r1 = std::make_unique<Rings>(
-      &cg, Rings::Layer{m(1), 200, 200}, Rings::Layer{m(2), 200, 200});
+      &cg,
+      Rings::Layer{.layer = m(1), .width = 200, .spacing = 200},
+      Rings::Layer{.layer = m(2), .width = 200, .spacing = 200});
   auto r2 = std::make_unique<Rings>(
-      &cg, Rings::Layer{m(3), 200, 200}, Rings::Layer{m(4), 200, 200});
+      &cg,
+      Rings::Layer{.layer = m(3), .width = 200, .spacing = 200},
+      Rings::Layer{.layer = m(4), .width = 200, .spacing = 200});
   cg.addRing(std::move(r1));
   cg.addRing(std::move(r2));
   EXPECT_EQ(cg.getRings().size(), 2u);
@@ -2226,8 +2294,10 @@ TEST_F(TestGridSuite, GridMakeViasObsOverlapAndRingReach)
   {
     CoreGrid rcg(domain_.get(), "reach_cg", false, {});
     auto ring = std::make_unique<Rings>(
-        &rcg, Rings::Layer{m(3), 200, 200}, Rings::Layer{m(4), 200, 200});
-    ring->setOffset({200, 200, 200, 200});
+        &rcg,
+        Rings::Layer{.layer = m(3), .width = 200, .spacing = 200},
+        Rings::Layer{.layer = m(4), .width = 200, .spacing = 200});
+    ring->setOffset({.left = 200, .bottom = 200, .right = 200, .top = 200});
     ring->makeShapes({});
     rcg.addRing(std::move(ring));
     // Band at x=[25000..26000] is disjoint from the ring's X range
@@ -2369,7 +2439,7 @@ TEST_F(TestGridSuite, CoreAndInstanceGridDirectConnectDetailedObsAndHalo)
                      200);
 
   InstanceGrid ig_gap(domain_.get(), "ig_gap", false, gap_inst, {});
-  ig_gap.addHalo({1000, 1000, 1000, 1000});
+  ig_gap.addHalo({.left = 1000, .bottom = 1000, .right = 1000, .top = 1000});
   ig_gap.addConnect(std::make_unique<Connect>(&ig_gap, m(2), m(3)));
   // First checkSetup throws PDN-0008 with suggestHalo retracting top to 0.8 um!
   const std::string halo_log = captureLog(
@@ -2379,7 +2449,7 @@ TEST_F(TestGridSuite, CoreAndInstanceGridDirectConnectDetailedObsAndHalo)
   // Apply the suggested halo -> checkSetup proceeds to pin blockage check and
   // emits PDN-0007 partial-blockage warning (while skipping signal iterm &
   // CUT-layer obs)!
-  ig_gap.addHalo({1000, 1000, 1000, 800});
+  ig_gap.addHalo({.left = 1000, .bottom = 1000, .right = 1000, .top = 800});
   const std::string setup_log = captureLog([&] { ig_gap.checkSetup(); });
   EXPECT_THAT(setup_log, HasSubstr("PDN-0007"));
 }

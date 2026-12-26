@@ -165,16 +165,18 @@ class TestRings : public PdnTest
 
 TEST_F(TestRings, AccessorsReportTypeLayersAndIntersectionPolicy)
 {
-  TestableRings two_layer(core_grid_.get(),
-                          Rings::Layer{h_layer_, 400, 200},
-                          Rings::Layer{v_layer_, 600, 300});
+  TestableRings two_layer(
+      core_grid_.get(),
+      Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+      Rings::Layer{.layer = v_layer_, .width = 600, .spacing = 300});
   EXPECT_EQ(two_layer.type(), GridComponent::kRing);
   EXPECT_THAT(two_layer.getLayers(), ElementsAre(h_layer_, v_layer_));
   EXPECT_FALSE(two_layer.areIntersectionsAllowed());
 
-  TestableRings single_layer(core_grid_.get(),
-                             Rings::Layer{h_layer_, 400, 200},
-                             Rings::Layer{h_layer_, 400, 200});
+  TestableRings single_layer(
+      core_grid_.get(),
+      Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+      Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200});
   EXPECT_THAT(single_layer.getLayers(), ElementsAre(h_layer_, h_layer_));
   EXPECT_TRUE(single_layer.areIntersectionsAllowed());
 }
@@ -185,8 +187,8 @@ TEST_F(TestRings, GetTotalWidthAccountsForLayerDirectionsAndNetCount)
   // spacing 300). With 2 nets (VDD, VSS): hor = 400*2 + 200*1 = 1000, ver =
   // 600*2 + 300*1 = 1500.
   Rings h_first(core_grid_.get(),
-                Rings::Layer{h_layer_, 400, 200},
-                Rings::Layer{v_layer_, 600, 300});
+                Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+                Rings::Layer{.layer = v_layer_, .width = 600, .spacing = 300});
   int hor = -1;
   int ver = -1;
   h_first.getTotalWidth(hor, ver);
@@ -196,8 +198,8 @@ TEST_F(TestRings, GetTotalWidthAccountsForLayerDirectionsAndNetCount)
   // Reversed argument order (vertical layer0, horizontal layer1) must produce
   // the same hor and ver totals.
   Rings v_first(core_grid_.get(),
-                Rings::Layer{v_layer_, 600, 300},
-                Rings::Layer{h_layer_, 400, 200});
+                Rings::Layer{.layer = v_layer_, .width = 600, .spacing = 300},
+                Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200});
   v_first.getTotalWidth(hor, ver);
   EXPECT_EQ(hor, 1000);
   EXPECT_EQ(ver, 1500);
@@ -214,8 +216,8 @@ TEST_F(TestRings, GetTotalWidthSingleLayerVerticalDoesNotSwapAsymmetricWidths)
   // Single-layer ring on a VERTICAL layer: makeShapes assigns layer0 to
   // horizontal sides and layer1 to vertical sides, so getTotalWidth must match.
   Rings single_v(core_grid_.get(),
-                 Rings::Layer{v_layer_, 400, 200},
-                 Rings::Layer{v_layer_, 600, 300});
+                 Rings::Layer{.layer = v_layer_, .width = 400, .spacing = 200},
+                 Rings::Layer{.layer = v_layer_, .width = 600, .spacing = 300});
   int hor = -1;
   int ver = -1;
   single_v.getTotalWidth(hor, ver);
@@ -235,8 +237,8 @@ TEST_F(TestRings, GetTotalWidthWithZeroNetsIsZero)
   ASSERT_EQ(empty_grid.getNets(true).size(), 0u);
 
   Rings ring(&empty_grid,
-             Rings::Layer{h_layer_, 400, 200},
-             Rings::Layer{v_layer_, 600, 300});
+             Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+             Rings::Layer{.layer = v_layer_, .width = 600, .spacing = 300});
   int hor = -1;
   int ver = -1;
   ring.getTotalWidth(hor, ver);
@@ -249,9 +251,9 @@ TEST_F(TestRings, GetTotalWidthWithZeroNetsIsZero)
 TEST_F(TestRings, SetOffsetOnCoreGridPreservesEdges)
 {
   Rings ring(core_grid_.get(),
-             Rings::Layer{h_layer_, 400, 200},
-             Rings::Layer{v_layer_, 400, 200});
-  ring.setOffset({100, 200, 300, 400});
+             Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+             Rings::Layer{.layer = v_layer_, .width = 400, .spacing = 200});
+  ring.setOffset({.left = 100, .bottom = 200, .right = 300, .top = 400});
   const EdgeSpec& off = ring.getOffset();
   EXPECT_EQ(off.left, 100);
   EXPECT_EQ(off.bottom, 200);
@@ -272,16 +274,48 @@ TEST_F(TestRings, SetOffsetOnInstanceGridRemapsByOrientation)
   };
 
   // Input as-drawn offset: {left=100, bottom=200, right=300, top=400}.
-  const EdgeSpec drawn{100, 200, 300, 400};
+  const EdgeSpec drawn{.left = 100, .bottom = 200, .right = 300, .top = 400};
   const std::vector<Case> cases = {
-      {"m_r0", odb::dbOrientType::R0, {100, 200, 300, 400}},
-      {"m_my", odb::dbOrientType::MY, {300, 200, 100, 400}},
-      {"m_mx", odb::dbOrientType::MX, {100, 400, 300, 200}},
-      {"m_r180", odb::dbOrientType::R180, {300, 400, 100, 200}},
-      {"m_r90", odb::dbOrientType::R90, {400, 100, 200, 300}},
-      {"m_r270", odb::dbOrientType::R270, {200, 300, 400, 100}},
-      {"m_mxr90", odb::dbOrientType::MXR90, {200, 100, 400, 300}},
-      {"m_myr90", odb::dbOrientType::MYR90, {400, 300, 200, 100}},
+      {
+          .name = "m_r0",
+          .orient = odb::dbOrientType::R0,
+          .expected = {.left = 100, .bottom = 200, .right = 300, .top = 400},
+      },
+      {
+          .name = "m_my",
+          .orient = odb::dbOrientType::MY,
+          .expected = {.left = 300, .bottom = 200, .right = 100, .top = 400},
+      },
+      {
+          .name = "m_mx",
+          .orient = odb::dbOrientType::MX,
+          .expected = {.left = 100, .bottom = 400, .right = 300, .top = 200},
+      },
+      {
+          .name = "m_r180",
+          .orient = odb::dbOrientType::R180,
+          .expected = {.left = 300, .bottom = 400, .right = 100, .top = 200},
+      },
+      {
+          .name = "m_r90",
+          .orient = odb::dbOrientType::R90,
+          .expected = {.left = 400, .bottom = 100, .right = 200, .top = 300},
+      },
+      {
+          .name = "m_r270",
+          .orient = odb::dbOrientType::R270,
+          .expected = {.left = 200, .bottom = 300, .right = 400, .top = 100},
+      },
+      {
+          .name = "m_mxr90",
+          .orient = odb::dbOrientType::MXR90,
+          .expected = {.left = 200, .bottom = 100, .right = 400, .top = 300},
+      },
+      {
+          .name = "m_myr90",
+          .orient = odb::dbOrientType::MYR90,
+          .expected = {.left = 400, .bottom = 300, .right = 200, .top = 100},
+      },
   };
 
   for (const auto& c : cases) {
@@ -292,8 +326,8 @@ TEST_F(TestRings, SetOffsetOnInstanceGridRemapsByOrientation)
 
     InstanceGrid ig(domain_.get(), c.name, true, inst, {});
     Rings ring(&ig,
-               Rings::Layer{h_layer_, 400, 200},
-               Rings::Layer{v_layer_, 400, 200});
+               Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+               Rings::Layer{.layer = v_layer_, .width = 400, .spacing = 200});
     ring.setOffset(drawn);
 
     EXPECT_EQ(ring.getOffset().left, c.expected.left) << c.name;
@@ -323,10 +357,11 @@ TEST_F(TestRings, SetPadOffsetWithPadRingComputesOffsetFromInnerPadEdge)
 
   // hor_width = 400*2 + 200 = 1000, ver_width = 600*2 + 300 = 1500.
   Rings ring(&grid,
-             Rings::Layer{h_layer_, 400, 200},
-             Rings::Layer{v_layer_, 600, 300});
-  const std::string log
-      = captureLog([&] { ring.setPadOffset({200, 300, 400, 500}); });
+             Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+             Rings::Layer{.layer = v_layer_, .width = 600, .spacing = 300});
+  const std::string log = captureLog([&] {
+    ring.setPadOffset({.left = 200, .bottom = 300, .right = 400, .top = 500});
+  });
 
   EXPECT_THAT(log, Not(HasSubstr("PDN-0105")));
   // left   = (4000 - 1000) - 200 - 1500 = 1300
@@ -344,10 +379,11 @@ TEST_F(TestRings, SetPadOffsetWithoutPadsUsesDieArea)
   // No pads -> getPadRingInnerArea() is unset -> uses die [0, 0, 20000, 20000].
   // Core is [4000, 4000, 16000, 16000], hor=1000, ver=1000.
   Rings ring(core_grid_.get(),
-             Rings::Layer{h_layer_, 400, 200},
-             Rings::Layer{v_layer_, 400, 200});
-  const std::string log
-      = captureLog([&] { ring.setPadOffset({500, 600, 700, 800}); });
+             Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+             Rings::Layer{.layer = v_layer_, .width = 400, .spacing = 200});
+  const std::string log = captureLog([&] {
+    ring.setPadOffset({.left = 500, .bottom = 600, .right = 700, .top = 800});
+  });
 
   EXPECT_THAT(log, Not(HasSubstr("PDN-0105")));
   EXPECT_EQ(ring.getOffset().left, 4000 - 0 - 500 - 1000);
@@ -366,10 +402,11 @@ TEST_F(TestRings, SetPadOffsetWhenCoreEqualsPadsInnerWarnsPdn0105AndUsesDieArea)
   CoreGrid grid(&dom, "Core", true, {});
 
   Rings ring(&grid,
-             Rings::Layer{h_layer_, 400, 200},
-             Rings::Layer{v_layer_, 400, 200});
-  const std::string log
-      = captureLog([&] { ring.setPadOffset({500, 500, 500, 500}); });
+             Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+             Rings::Layer{.layer = v_layer_, .width = 400, .spacing = 200});
+  const std::string log = captureLog([&] {
+    ring.setPadOffset({.left = 500, .bottom = 500, .right = 500, .top = 500});
+  });
 
   EXPECT_THAT(log, HasSubstr("PDN-0105"));
   // core == die, hor=ver=1000, pad_offset=500 => offset = 0 - 500 - 1000 =
@@ -392,9 +429,9 @@ TEST_F(TestRings, CheckLayerSpecsAcceptsValidConfiguration)
   v_layer_->setSpacing(150);
 
   Rings ring(core_grid_.get(),
-             Rings::Layer{h_layer_, 400, 200},
-             Rings::Layer{v_layer_, 600, 300});
-  ring.setOffset({500, 500, 500, 500});
+             Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+             Rings::Layer{.layer = v_layer_, .width = 600, .spacing = 300});
+  ring.setOffset({.left = 500, .bottom = 500, .right = 500, .top = 500});
   EXPECT_NO_THROW(ring.checkLayerSpecifications());
 }
 
@@ -411,24 +448,24 @@ TEST_F(TestRings,
   // Below min width on layer0 -> PDN-0106.
   {
     Rings ring(core_grid_.get(),
-               Rings::Layer{h_layer_, 100, 200},
-               Rings::Layer{v_layer_, 400, 200});
+               Rings::Layer{.layer = h_layer_, .width = 100, .spacing = 200},
+               Rings::Layer{.layer = v_layer_, .width = 400, .spacing = 200});
     EXPECT_LOGGER_ERROR(ring.checkLayerSpecifications(), "PDN-0106");
   }
 
   // Above max width on layer1 -> PDN-0107.
   {
     Rings ring(core_grid_.get(),
-               Rings::Layer{h_layer_, 400, 200},
-               Rings::Layer{v_layer_, 1200, 200});
+               Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+               Rings::Layer{.layer = v_layer_, .width = 1200, .spacing = 200});
     EXPECT_LOGGER_ERROR(ring.checkLayerSpecifications(), "PDN-0107");
   }
 
   // Below min spacing on layer1 -> PDN-0108.
   {
     Rings ring(core_grid_.get(),
-               Rings::Layer{h_layer_, 400, 200},
-               Rings::Layer{v_layer_, 400, 100});
+               Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+               Rings::Layer{.layer = v_layer_, .width = 400, .spacing = 100});
     EXPECT_LOGGER_ERROR(ring.checkLayerSpecifications(), "PDN-0108");
   }
 
@@ -436,29 +473,29 @@ TEST_F(TestRings,
   // PDN-0117.
   {
     Rings ring(core_grid_.get(),
-               Rings::Layer{h_layer_, 405, 200},
-               Rings::Layer{v_layer_, 400, 200});
+               Rings::Layer{.layer = h_layer_, .width = 405, .spacing = 200},
+               Rings::Layer{.layer = v_layer_, .width = 400, .spacing = 200});
     EXPECT_LOGGER_ERROR(ring.checkLayerSpecifications(), "PDN-0117");
   }
 
   // Spacing off manufacturing grid (5) -> PDN-0118.
   {
     Rings ring(core_grid_.get(),
-               Rings::Layer{h_layer_, 400, 203},
-               Rings::Layer{v_layer_, 400, 200});
+               Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 203},
+               Rings::Layer{.layer = v_layer_, .width = 400, .spacing = 200});
     EXPECT_LOGGER_ERROR(ring.checkLayerSpecifications(), "PDN-0118");
   }
 
   // Core offset off manufacturing grid (5) on each side -> PDN-0191.
   for (const EdgeSpec& bad_offset : std::vector<EdgeSpec>{
-           {101, 100, 100, 100},
-           {100, 102, 100, 100},
-           {100, 100, 103, 100},
-           {100, 100, 100, 104},
+           {.left = 101, .bottom = 100, .right = 100, .top = 100},
+           {.left = 100, .bottom = 102, .right = 100, .top = 100},
+           {.left = 100, .bottom = 100, .right = 103, .top = 100},
+           {.left = 100, .bottom = 100, .right = 100, .top = 104},
        }) {
     Rings ring(core_grid_.get(),
-               Rings::Layer{h_layer_, 400, 200},
-               Rings::Layer{v_layer_, 400, 200});
+               Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+               Rings::Layer{.layer = v_layer_, .width = 400, .spacing = 200});
     ring.setOffset(bad_offset);
     EXPECT_LOGGER_ERROR(ring.checkLayerSpecifications(), "PDN-0191");
   }
@@ -469,14 +506,14 @@ TEST_F(TestRings,
   wt->addWidth(600);
   {
     Rings ring(core_grid_.get(),
-               Rings::Layer{h_layer_, 400, 200},
-               Rings::Layer{v_layer_, 400, 200});
+               Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+               Rings::Layer{.layer = v_layer_, .width = 400, .spacing = 200});
     EXPECT_LOGGER_ERROR(ring.checkLayerSpecifications(), "PDN-0114");
   }
   {
     Rings ring(core_grid_.get(),
-               Rings::Layer{h_layer_, 600, 200},
-               Rings::Layer{v_layer_, 400, 200});
+               Rings::Layer{.layer = h_layer_, .width = 600, .spacing = 200},
+               Rings::Layer{.layer = v_layer_, .width = 400, .spacing = 200});
     EXPECT_NO_THROW(ring.checkLayerSpecifications());
   }
 }
@@ -507,17 +544,19 @@ TEST_F(TestRings, CheckDieAreaPassesWhenDieIsEmptyOrRingFitsExactly)
     PdnGen local_pdn(raw_db.get(), getLogger());
     VoltageDomain dom(&local_pdn, blk, vdd, vss, {}, getLogger());
     CoreGrid grid(&dom, "Core", true, {});
-    Rings ring(&grid, Rings::Layer{m1, 400, 200}, Rings::Layer{m2, 400, 200});
-    ring.setOffset({2000, 2000, 2000, 2000});
+    Rings ring(&grid,
+               Rings::Layer{.layer = m1, .width = 400, .spacing = 200},
+               Rings::Layer{.layer = m2, .width = 400, .spacing = 200});
+    ring.setOffset({.left = 2000, .bottom = 2000, .right = 2000, .top = 2000});
     EXPECT_NO_THROW(ring.checkLayerSpecifications());
   }
 
   // Exact fit: core [4000..16000], die [0..20000], hor=ver=1000, offset=3000
   // => ring outer edges land exactly on [0, 0, 20000, 20000].
   Rings exact(core_grid_.get(),
-              Rings::Layer{h_layer_, 400, 200},
-              Rings::Layer{v_layer_, 400, 200});
-  exact.setOffset({3000, 3000, 3000, 3000});
+              Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+              Rings::Layer{.layer = v_layer_, .width = 400, .spacing = 200});
+  exact.setOffset({.left = 3000, .bottom = 3000, .right = 3000, .top = 3000});
   EXPECT_NO_THROW(exact.checkLayerSpecifications());
 }
 
@@ -526,9 +565,9 @@ TEST_F(TestRings, CheckDieAreaOutsideErrorsPdn0351OrWarnsPdn0239WhenAllowed)
   // Core [4000..16000], die [0..20000], hor=ver=1000.
   // Offset left=3500 (500 past left), top=3200 (200 past top).
   Rings ring(core_grid_.get(),
-             Rings::Layer{h_layer_, 400, 200},
-             Rings::Layer{v_layer_, 400, 200});
-  ring.setOffset({3500, 1000, 1000, 3200});
+             Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+             Rings::Layer{.layer = v_layer_, .width = 400, .spacing = 200});
+  ring.setOffset({.left = 3500, .bottom = 1000, .right = 1000, .top = 3200});
 
   EXPECT_LOGGER_ERROR(ring.checkLayerSpecifications(), "PDN-0351");
 
@@ -556,10 +595,11 @@ TEST_F(TestRings, CheckDieAreaCatchesPolygonNotchAndCutCornerOverruns)
 
   // Ring needs offset 200 + total width 600 = 800 > 500 notch margin ->
   // PDN-0351.
-  Rings notch_ring(core_grid_.get(),
-                   Rings::Layer{h_layer_, 200, 200},
-                   Rings::Layer{v_layer_, 200, 200});
-  notch_ring.setOffset({200, 200, 200, 200});
+  Rings notch_ring(
+      core_grid_.get(),
+      Rings::Layer{.layer = h_layer_, .width = 200, .spacing = 200},
+      Rings::Layer{.layer = v_layer_, .width = 200, .spacing = 200});
+  notch_ring.setOffset({.left = 200, .bottom = 200, .right = 200, .top = 200});
   EXPECT_LOGGER_ERROR(notch_ring.checkLayerSpecifications(), "PDN-0351");
 
   // Case 2: Cut-corner die where every rectangular core side has ample margin,
@@ -582,10 +622,11 @@ TEST_F(TestRings, CheckDieAreaCatchesPolygonNotchAndCutCornerOverruns)
   // die!
   block()->setCoreArea(odb::Rect(2000, 2000, 8000, 8000));
 
-  Rings corner_ring(core_grid_.get(),
-                    Rings::Layer{h_layer_, 200, 200},
-                    Rings::Layer{v_layer_, 200, 200});
-  corner_ring.setOffset({200, 200, 200, 200});
+  Rings corner_ring(
+      core_grid_.get(),
+      Rings::Layer{.layer = h_layer_, .width = 200, .spacing = 200},
+      Rings::Layer{.layer = v_layer_, .width = 200, .spacing = 200});
+  corner_ring.setOffset({.left = 200, .bottom = 200, .right = 200, .top = 200});
   EXPECT_LOGGER_ERROR(corner_ring.checkLayerSpecifications(), "PDN-0351");
 }
 
@@ -609,9 +650,11 @@ TEST_F(TestRings, CheckDieAreaOnInstanceGridChecksBlockDieArea)
   inst->setPlacementStatus(odb::dbPlacementStatus::FIRM);
 
   InstanceGrid ig(domain_.get(), "MacroGrid", true, inst, {});
-  Rings ring(
-      &ig, Rings::Layer{h_layer_, 400, 200}, Rings::Layer{v_layer_, 400, 200});
-  ring.setOffset({100, 100, 100, 100});  // needs 1100 left, only 200 available
+  Rings ring(&ig,
+             Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+             Rings::Layer{.layer = v_layer_, .width = 400, .spacing = 200});
+  // Needs 1100 left, only 200 available.
+  ring.setOffset({.left = 100, .bottom = 100, .right = 100, .top = 100});
 
   EXPECT_LOGGER_ERROR(ring.checkLayerSpecifications(), "PDN-0351");
 }
@@ -625,9 +668,9 @@ TEST_F(TestRings, MakeShapesTwoLayerRectangularRingBuildsExactNestedGeometry)
   // (M4): width=600, spacing=300 (pitch=900). Nets order
   // (start_with_power=true): index 0 = VDD, index 1 = VSS.
   Rings ring(core_grid_.get(),
-             Rings::Layer{h_layer_, 400, 200},
-             Rings::Layer{v_layer_, 600, 300});
-  ring.setOffset({500, 500, 500, 500});
+             Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+             Rings::Layer{.layer = v_layer_, .width = 600, .spacing = 300});
+  ring.setOffset({.left = 500, .bottom = 500, .right = 500, .top = 500});
   ring.makeShapes({});
 
   constexpr auto kRing = odb::dbWireShapeType::RING;
@@ -669,9 +712,9 @@ TEST_F(TestRings, MakeShapesTwoLayerRectangularRingBuildsExactNestedGeometry)
   // Reversed layer argument order (vertical first, horizontal second) must
   // generate identical shapes.
   Rings reversed(core_grid_.get(),
-                 Rings::Layer{v_layer_, 600, 300},
-                 Rings::Layer{h_layer_, 400, 200});
-  reversed.setOffset({500, 500, 500, 500});
+                 Rings::Layer{.layer = v_layer_, .width = 600, .spacing = 300},
+                 Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200});
+  reversed.setOffset({.left = 500, .bottom = 500, .right = 500, .top = 500});
   reversed.makeShapes({});
   EXPECT_THAT(collectShapes(reversed),
               ::testing::UnorderedElementsAreArray(collectShapes(ring)));
@@ -686,8 +729,8 @@ TEST_F(TestRings, MakeShapesStartWithGroundAndThreeNetsOrder)
   // Core [4000..16000], offset 0, width 200, spacing 100 (pitch 300).
   // start_with_power=false => order is VSS (inner), VDD (middle), VDD2 (outer).
   Rings ring(&grid3,
-             Rings::Layer{h_layer_, 200, 100},
-             Rings::Layer{v_layer_, 200, 100});
+             Rings::Layer{.layer = h_layer_, .width = 200, .spacing = 100},
+             Rings::Layer{.layer = v_layer_, .width = 200, .spacing = 100});
   ring.makeShapes({});
 
   constexpr auto kRing = odb::dbWireShapeType::RING;
@@ -713,10 +756,10 @@ TEST_F(TestRings,
   // Single-layer ring on VERTICAL layer with asymmetric layer0 (H) vs layer1
   // (V).
   Rings ring(core_grid_.get(),
-             Rings::Layer{v_layer_, 400, 200},
-             Rings::Layer{v_layer_, 600, 300});
+             Rings::Layer{.layer = v_layer_, .width = 400, .spacing = 200},
+             Rings::Layer{.layer = v_layer_, .width = 600, .spacing = 300});
   ring.setNets({vdd_});
-  ring.setOffset({500, 500, 500, 500});
+  ring.setOffset({.left = 500, .bottom = 500, .right = 500, .top = 500});
   ring.makeShapes({});
 
   // All 4 sides live on v_layer_ and every shape is locked.
@@ -742,10 +785,11 @@ TEST_F(TestRings, MakeShapesNegativeOffsetPlacesRingInsideCore)
 {
   // Core [4000..16000], negative offset -1000 => inner [5000..15000].
   Rings ring(core_grid_.get(),
-             Rings::Layer{h_layer_, 200, 100},
-             Rings::Layer{v_layer_, 200, 100});
+             Rings::Layer{.layer = h_layer_, .width = 200, .spacing = 100},
+             Rings::Layer{.layer = v_layer_, .width = 200, .spacing = 100});
   ring.setNets({vdd_});
-  ring.setOffset({-1000, -1000, -1000, -1000});
+  ring.setOffset(
+      {.left = -1000, .bottom = -1000, .right = -1000, .top = -1000});
   ring.makeShapes({});
 
   constexpr auto kRing = odb::dbWireShapeType::RING;
@@ -772,10 +816,10 @@ TEST_F(TestRings,
   addCoreRow(2000, 8000, 6000, 6000);
 
   Rings ring(core_grid_.get(),
-             Rings::Layer{h_layer_, 400, 200},
-             Rings::Layer{v_layer_, 400, 200});
+             Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+             Rings::Layer{.layer = v_layer_, .width = 400, .spacing = 200});
   ring.setNets({vdd_});
-  ring.setOffset({0, 0, 0, 0});
+  ring.setOffset({.left = 0, .bottom = 0, .right = 0, .top = 0});
   ring.makeShapes({});
 
   constexpr auto kRing = odb::dbWireShapeType::RING;
@@ -808,10 +852,11 @@ TEST_F(TestRings,
   // Multi-net (VDD + VSS) L-shaped ring: verify outer VSS ring wraps around
   // inner VDD ring cleanly at the concave notch (8000, 8000) without crossing
   // VDD! Pitch = width 400 + spacing 200 = 600.
-  Rings two_net_l(core_grid_.get(),
-                  Rings::Layer{h_layer_, 400, 200},
-                  Rings::Layer{v_layer_, 400, 200});
-  two_net_l.setOffset({0, 0, 0, 0});
+  Rings two_net_l(
+      core_grid_.get(),
+      Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+      Rings::Layer{.layer = v_layer_, .width = 400, .spacing = 200});
+  two_net_l.setOffset({.left = 0, .bottom = 0, .right = 0, .top = 0});
   two_net_l.makeShapes({});
   // Collect all VSS shapes and verify: (a) 6 edges exist, (b) concave step
   // segments start at (8600, 8600) instead of intruding into VDD at (8000,
@@ -849,8 +894,8 @@ TEST_F(TestRings, MakeShapesUShapedCoreAndLShapedOverlapMacroRing)
   addCoreRow(12000, 10000, 4000, 4000);
 
   Rings u_ring(core_grid_.get(),
-               Rings::Layer{h_layer_, 400, 200},
-               Rings::Layer{v_layer_, 400, 200});
+               Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+               Rings::Layer{.layer = v_layer_, .width = 400, .spacing = 200});
   u_ring.setNets({vdd_});
   u_ring.makeShapes({});
 
@@ -896,8 +941,9 @@ TEST_F(TestRings, MakeShapesUShapedCoreAndLShapedOverlapMacroRing)
   inst->setPlacementStatus(odb::dbPlacementStatus::FIRM);
 
   InstanceGrid ig(domain_.get(), "LMacR90", true, inst, {});
-  Rings mac_ring(
-      &ig, Rings::Layer{h_layer_, 200, 100}, Rings::Layer{v_layer_, 200, 100});
+  Rings mac_ring(&ig,
+                 Rings::Layer{.layer = h_layer_, .width = 200, .spacing = 100},
+                 Rings::Layer{.layer = v_layer_, .width = 200, .spacing = 100});
   mac_ring.setNets({vdd_});
   mac_ring.makeShapes({});
 
@@ -921,10 +967,10 @@ TEST_F(TestRings, MakeShapesExtendToBoundaryReachesDieAndClearsOnRebuild)
   // Inner outline [3500..16500]. Horizontal strips extend all the way to x=[0,
   // 20000]; vertical strips extend all the way to y=[0, 20000].
   Rings ring(core_grid_.get(),
-             Rings::Layer{h_layer_, 400, 200},
-             Rings::Layer{v_layer_, 400, 200});
+             Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+             Rings::Layer{.layer = v_layer_, .width = 400, .spacing = 200});
   ring.setNets({vdd_});
-  ring.setOffset({500, 500, 500, 500});
+  ring.setOffset({.left = 500, .bottom = 500, .right = 500, .top = 500});
   ring.setExtendToBoundary(true);
   ring.makeShapes({});
 
@@ -970,8 +1016,8 @@ TEST_F(TestRings, MakeShapesExtendToBoundaryOnPolygonDieFollowsNotchBoundary)
   addCoreRow(2000, 8000, 6000, 6000);   // [2000..8000,  8000..14000]
 
   Rings ring(core_grid_.get(),
-             Rings::Layer{h_layer_, 400, 200},
-             Rings::Layer{v_layer_, 400, 200});
+             Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+             Rings::Layer{.layer = v_layer_, .width = 400, .spacing = 200});
   ring.setNets({vdd_});
   ring.setExtendToBoundary(true);
   ring.makeShapes({});
@@ -1012,10 +1058,11 @@ TEST_F(TestRings, MakeShapesOnFlippedInstanceGridAppliesRemappedOffsets)
   inst->setPlacementStatus(odb::dbPlacementStatus::FIRM);
 
   InstanceGrid ig(domain_.get(), "MacroMY", true, inst, {});
-  Rings ring(
-      &ig, Rings::Layer{h_layer_, 200, 100}, Rings::Layer{v_layer_, 200, 100});
+  Rings ring(&ig,
+             Rings::Layer{.layer = h_layer_, .width = 200, .spacing = 100},
+             Rings::Layer{.layer = v_layer_, .width = 200, .spacing = 100});
   ring.setNets({vdd_});
-  ring.setOffset({100, 200, 300, 400});
+  ring.setOffset({.left = 100, .bottom = 200, .right = 300, .top = 400});
   ring.makeShapes({});
 
   constexpr auto kRing = odb::dbWireShapeType::RING;
@@ -1050,10 +1097,11 @@ TEST_F(TestRings, MakeShapesOnRotatedR90MacroAsymmetricOffsetsAndPartialPadRing)
   inst->setPlacementStatus(odb::dbPlacementStatus::FIRM);
 
   InstanceGrid ig(domain_.get(), "MacroR90", true, inst, {});
-  Rings ring(
-      &ig, Rings::Layer{h_layer_, 200, 100}, Rings::Layer{v_layer_, 200, 100});
+  Rings ring(&ig,
+             Rings::Layer{.layer = h_layer_, .width = 200, .spacing = 100},
+             Rings::Layer{.layer = v_layer_, .width = 200, .spacing = 100});
   ring.setNets({vdd_});
-  ring.setOffset({100, 200, 300, 400});
+  ring.setOffset({.left = 100, .bottom = 200, .right = 300, .top = 400});
   ring.makeShapes({});
 
   constexpr auto kRing = odb::dbWireShapeType::RING;
@@ -1086,10 +1134,10 @@ TEST_F(TestRings, MakeShapesOnRotatedR90MacroAsymmetricOffsetsAndPartialPadRing)
       pdngen_.get(), block(), vdd_, vss_, {}, getLogger());
   CoreGrid partial_cg(&partial_dom, "PartialPadCore", true, {});
   Rings pring(&partial_cg,
-              Rings::Layer{h_layer_, 400, 200},
-              Rings::Layer{v_layer_, 400, 200});
+              Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+              Rings::Layer{.layer = v_layer_, .width = 400, .spacing = 200});
   pring.setNets({vdd_});
-  pring.setPadOffset({200, 300, 400, 500});
+  pring.setPadOffset({.left = 200, .bottom = 300, .right = 400, .top = 500});
   // Core [4000..16000], pads_inner [0, 1000, 20000, 19000], ring width 400:
   // left = 4000 - (0 + 200) - 400 = 3400
   // bottom = 4000 - (1000 + 300) - 400 = 2300
@@ -1114,10 +1162,10 @@ TEST_F(TestRings, MakeWithRoutingObstructionCutsRingArmWithLayerSpacing)
   // Core [4000..16000], offset 500 -> inner [3500..16500].
   // Width 400 -> top H side is [3100, 16500, 16900, 16900].
   Rings ring(core_grid_.get(),
-             Rings::Layer{h_layer_, 400, 200},
-             Rings::Layer{v_layer_, 400, 200});
+             Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+             Rings::Layer{.layer = v_layer_, .width = 400, .spacing = 200});
   ring.setNets({vdd_});
-  ring.setOffset({500, 500, 500, 500});
+  ring.setOffset({.left = 500, .bottom = 500, .right = 500, .top = 500});
 
   Shape::ShapeTreeMap shapes;
   Shape::ObstructionTreeMap obstructions;
@@ -1186,10 +1234,10 @@ TEST_F(TestRings, MakeIgnoresOwnGridObsAndCutsAroundOtherGridObs)
   InstanceGrid other_grid(domain_.get(), "OtherMacro", true, inst, {});
 
   Rings ring(core_grid_.get(),
-             Rings::Layer{h_layer_, 400, 200},
-             Rings::Layer{v_layer_, 400, 200});
+             Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+             Rings::Layer{.layer = v_layer_, .width = 400, .spacing = 200});
   ring.setNets({vdd_});
-  ring.setOffset({500, 500, 500, 500});
+  ring.setOffset({.left = 500, .bottom = 500, .right = 500, .top = 500});
 
   Shape::ShapeTreeMap shapes;
   Shape::ObstructionTreeMap obstructions;
@@ -1222,10 +1270,10 @@ TEST_F(TestRings, MakeSingleLayerRingWithObstructionKeepsCornersAndCutsTopSide)
   h_layer_->setSpacing(200);
 
   Rings ring(core_grid_.get(),
-             Rings::Layer{h_layer_, 400, 200},
-             Rings::Layer{h_layer_, 400, 200});
+             Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+             Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200});
   ring.setNets({vdd_});
-  ring.setOffset({500, 500, 500, 500});
+  ring.setOffset({.left = 500, .bottom = 500, .right = 500, .top = 500});
 
   Shape::ShapeTreeMap shapes;
   Shape::ObstructionTreeMap obstructions;
@@ -1259,10 +1307,10 @@ TEST_F(TestRings, MakeWithSameNetPadObsPreservesSideAndDiffNetObsCutsSide)
   v_layer_->setSpacing(200);
 
   Rings ring(core_grid_.get(),
-             Rings::Layer{h_layer_, 400, 200},
-             Rings::Layer{v_layer_, 400, 200});
+             Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+             Rings::Layer{.layer = v_layer_, .width = 400, .spacing = 200});
   ring.setNets({vdd_});
-  ring.setOffset({500, 500, 500, 500});
+  ring.setOffset({.left = 500, .bottom = 500, .right = 500, .top = 500});
 
   Shape::ShapeTreeMap shapes;
   Shape::ObstructionTreeMap obstructions;
@@ -1309,9 +1357,9 @@ TEST_F(TestRings, MakeWithSameNetPadObsPreservesSideAndDiffNetObsCutsSide)
 TEST_F(TestRings, ReportFormatsOffsetsAndLayersInMicrons)
 {
   Rings ring(core_grid_.get(),
-             Rings::Layer{h_layer_, 400, 200},
-             Rings::Layer{v_layer_, 600, 300});
-  ring.setOffset({100, 200, 300, 400});
+             Rings::Layer{.layer = h_layer_, .width = 400, .spacing = 200},
+             Rings::Layer{.layer = v_layer_, .width = 600, .spacing = 300});
+  ring.setOffset({.left = 100, .bottom = 200, .right = 300, .top = 400});
 
   const std::string log = captureLog([&] { ring.report(); });
   EXPECT_THAT(log, HasSubstr("Left: 0.1000"));
@@ -1416,22 +1464,28 @@ END LIBRARY
 
   // Width 300 on M1 violates LEF58 WIDTHTABLE {0.2, 0.4} -> PDN-0114.
   {
-    Rings bad_wt(&grid, Rings::Layer{m1, 300, 200}, Rings::Layer{m2, 400, 300});
+    Rings bad_wt(&grid,
+                 Rings::Layer{.layer = m1, .width = 300, .spacing = 200},
+                 Rings::Layer{.layer = m2, .width = 400, .spacing = 300});
     EXPECT_LOGGER_ERROR(bad_wt.checkLayerSpecifications(), "PDN-0114");
   }
 
   // Width 400 on M2 requires spacing >= 300 from SPACINGTABLE -> 200 errors
   // PDN-0108.
   {
-    Rings bad_sp(&grid, Rings::Layer{m1, 400, 200}, Rings::Layer{m2, 400, 200});
+    Rings bad_sp(&grid,
+                 Rings::Layer{.layer = m1, .width = 400, .spacing = 200},
+                 Rings::Layer{.layer = m2, .width = 400, .spacing = 200});
     EXPECT_LOGGER_ERROR(bad_sp.checkLayerSpecifications(), "PDN-0108");
   }
 
   // Valid widths and spacings pass and produce exact 8 nested ring shapes:
   // Core [2000..8000], offset 200 -> inner [1800..8200].
   // M1 (H): w=400, s=200 (pitch 600); M2 (V): w=400, s=300 (pitch 700).
-  Rings valid(&grid, Rings::Layer{m1, 400, 200}, Rings::Layer{m2, 400, 300});
-  valid.setOffset({200, 200, 200, 200});
+  Rings valid(&grid,
+              Rings::Layer{.layer = m1, .width = 400, .spacing = 200},
+              Rings::Layer{.layer = m2, .width = 400, .spacing = 300});
+  valid.setOffset({.left = 200, .bottom = 200, .right = 200, .top = 200});
   EXPECT_NO_THROW(valid.checkLayerSpecifications());
   valid.makeShapes({});
   std::vector<ShapeTuple> lef_shapes;

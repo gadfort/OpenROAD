@@ -543,14 +543,16 @@ TEST_F(TestInstanceOutline, OverlapPolygonAllOrientsAndCombinedPolygonPlusRect)
       {{0, 0}, {1000, 0}, {1000, 1000}, {500, 1000}, {500, 2000}, {0, 2000}});
 
   // Check every orientation against exact transformed L-region!
-  for (odb::dbOrientType orient : {odb::dbOrientType::R0,
-                                   odb::dbOrientType::R90,
-                                   odb::dbOrientType::R180,
-                                   odb::dbOrientType::R270,
-                                   odb::dbOrientType::MX,
-                                   odb::dbOrientType::MY,
-                                   odb::dbOrientType::MXR90,
-                                   odb::dbOrientType::MYR90}) {
+  for (odb::dbOrientType orient : {
+           odb::dbOrientType::R0,
+           odb::dbOrientType::R90,
+           odb::dbOrientType::R180,
+           odb::dbOrientType::R270,
+           odb::dbOrientType::MX,
+           odb::dbOrientType::MY,
+           odb::dbOrientType::MXR90,
+           odb::dbOrientType::MYR90,
+       }) {
     odb::dbInst* inst = odb::dbInst::create(
         block(), poly_m, (std::string("p_") + orient.getString()).c_str());
     inst->setOrient(orient);

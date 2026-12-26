@@ -14,6 +14,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "PdnTest.h"
@@ -21,6 +22,7 @@
 #include "gmock/gmock.h"
 #include "grid.h"
 #include "gtest/gtest.h"
+#include "odb/PtrSetMap.h"
 #include "odb/db.h"
 #include "odb/dbTypes.h"
 #include "odb/geom.h"
@@ -243,7 +245,7 @@ class TestPowerCells : public PdnTest
   {
     std::vector<odb::dbInst*> out;
     for (auto* inst : block->getInsts()) {
-      if (inst->getName().rfind("PSW_", 0) == 0) {
+      if (inst->getName().starts_with("PSW_")) {
         out.push_back(inst);
       }
     }
@@ -389,6 +391,7 @@ TEST_F(TestPowerCells, NetworkTypeConversionAndDaisyRequiresAcknowledge)
 {
   EXPECT_EQ(GridSwitchedPower::toString(kStar), "STAR");
   EXPECT_EQ(GridSwitchedPower::toString(kDaisy), "DAISY");
+  // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
   EXPECT_EQ(
       GridSwitchedPower::toString(static_cast<PowerSwitchNetworkType>(99)),
       "unknown");
@@ -808,9 +811,11 @@ TEST_F(TestPowerCells,
   addSeededStrap(grid_.get(),
                  m2_,
                  600,
-                 {odb::Rect(4000, 1000, 5200, 3000),
-                  odb::Rect(8400, 1000, 9000, 3000),
-                  odb::Rect(14000, 1000, 14600, 3000)});
+                 {
+                     odb::Rect(4000, 1000, 5200, 3000),
+                     odb::Rect(8400, 1000, 9000, 3000),
+                     odb::Rect(14000, 1000, 14600, 3000),
+                 });
 
   // Null control net -> switches placed with power pins connected, ctrl null.
   GridSwitchedPower gsp(grid_.get(), cell.get(), nullptr, kStar);
@@ -1126,7 +1131,7 @@ TEST_F(TestPowerCells, UpfDerivedCoreAndRegionPowerSwitchesBuildAndWireEndToEnd)
   pdn.ripUp(nullptr);
   EXPECT_TRUE(findPowerSwitchInsts(block()).empty());
   for (auto* net : block()->getNets()) {
-    EXPECT_NE(net->getName().rfind("PSW_", 0), 0u)
+    EXPECT_FALSE(net->getName().starts_with("PSW_"))
         << "Leaked daisy ack net: " << net->getName();
   }
 }

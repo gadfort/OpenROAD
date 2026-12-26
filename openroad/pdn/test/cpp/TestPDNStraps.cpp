@@ -9,12 +9,15 @@
 // refinement, macro edge connections (rect & L-shaped OVERLAP macros), and
 // repair channel discovery, bisection, width tables, and grid repair.
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -25,10 +28,10 @@
 #include "grid.h"
 #include "grid_component.h"
 #include "gtest/gtest.h"
+#include "odb/PtrSetMap.h"
 #include "odb/db.h"
 #include "odb/dbTypes.h"
 #include "odb/geom.h"
-#include "odb/isotropy.h"
 #include "odb/lefin.h"
 #include "pdn/PdnGen.hh"
 #include "polygon.h"
@@ -332,7 +335,7 @@ TEST_F(TestStrapsSuite, StrapsCheckSpecsOffsetTypesAndReport)
   EXPECT_EQ(off.getExtendDistance(), 400);
   off.setNets({vdd_});
 
-  const std::string rep = captureLog([&]() { off.report(); });
+  const std::string rep = captureLog([&] { off.report(); });
   EXPECT_THAT(rep, HasSubstr("Number of strap sets: 3"));
   EXPECT_THAT(rep, HasSubstr("Nets: VDD"));
 }
@@ -384,8 +387,10 @@ TEST_F(TestStrapsSuite, StrapsExtensionModesSnapAndRingAvoidance)
 
   // Add a ring on M1/M2 so kRings has a real ring area.
   auto ring = std::make_unique<Rings>(
-      &cg, Rings::Layer{m(1), 400, 200}, Rings::Layer{m(2), 400, 200});
-  ring->setOffset({300, 300, 300, 300});
+      &cg,
+      Rings::Layer{.layer = m(1), .width = 400, .spacing = 200},
+      Rings::Layer{.layer = m(2), .width = 400, .spacing = 200});
+  ring->setOffset({.left = 300, .bottom = 300, .right = 300, .top = 300});
   ring->makeShapes({});
   cg.addRing(std::move(ring));
 
@@ -395,10 +400,12 @@ TEST_F(TestStrapsSuite, StrapsExtensionModesSnapAndRingAvoidance)
   // V.
   for (bool horizontal : {true, false}) {
     odb::dbTechLayer* layer = horizontal ? m(1) : m(2);
-    for (ExtensionMode mode : {ExtensionMode::kCore,
-                               ExtensionMode::kRings,
-                               ExtensionMode::kBoundary,
-                               ExtensionMode::kPadRing}) {
+    for (ExtensionMode mode : {
+             ExtensionMode::kCore,
+             ExtensionMode::kRings,
+             ExtensionMode::kBoundary,
+             ExtensionMode::kPadRing,
+         }) {
       Straps s(&cg, layer, /*width=*/200, /*pitch=*/4000, /*spacing=*/200);
       s.setOffset(1000, StrapOffsetType::kFirst);
       s.setExtend(mode);
@@ -536,9 +543,11 @@ TEST_F(TestStrapsSuite, StrapsPolygonClipAndMirroredInstanceSweep)
                 .size(),
             1);
   // U-shaped region: two disjoint spans + touching rect merging into one run.
-  Region u_reg(std::vector<odb::Rect>{odb::Rect(1000, 0, 2000, 2000),
-                                      odb::Rect(2000, 0, 3000, 2000),
-                                      odb::Rect(6000, 0, 8000, 2000)});
+  Region u_reg(std::vector<odb::Rect>{
+      odb::Rect(1000, 0, 2000, 2000),
+      odb::Rect(2000, 0, 3000, 2000),
+      odb::Rect(6000, 0, 8000, 2000),
+  });
   const auto pieces = h_strap.clipToExtent(strap, u_reg);
   ASSERT_EQ(pieces.size(), 2);
   EXPECT_EQ(pieces[0], odb::Rect(1000, 500, 3000, 700));
@@ -546,9 +555,11 @@ TEST_F(TestStrapsSuite, StrapsPolygonClipAndMirroredInstanceSweep)
 
   // Vertical clipToExtent touching-run merge.
   TestableStraps v_strap(&cg, m(2), 200, 4000, 200);
-  Region v_reg(std::vector<odb::Rect>{odb::Rect(0, 1000, 2000, 2000),
-                                      odb::Rect(0, 2000, 2000, 3000),
-                                      odb::Rect(0, 6000, 2000, 8000)});
+  Region v_reg(std::vector<odb::Rect>{
+      odb::Rect(0, 1000, 2000, 2000),
+      odb::Rect(0, 2000, 2000, 3000),
+      odb::Rect(0, 6000, 2000, 8000),
+  });
   const auto v_pieces
       = v_strap.clipToExtent(odb::Rect(500, 0, 700, 10000), v_reg);
   ASSERT_EQ(v_pieces.size(), 2);
@@ -564,7 +575,9 @@ TEST_F(TestStrapsSuite, StrapsPolygonClipAndMirroredInstanceSweep)
   macro_m->setWidth(6000);
   macro_m->setHeight(6000);
   for (auto [pname, sig] : std::vector<std::pair<const char*, odb::dbSigType>>{
-           {"VDD", odb::dbSigType::POWER}, {"VSS", odb::dbSigType::GROUND}}) {
+           {"VDD", odb::dbSigType::POWER},
+           {"VSS", odb::dbSigType::GROUND},
+       }) {
     odb::dbMTerm* mt
         = odb::dbMTerm::create(macro_m, pname, odb::dbIoType::INOUT, sig);
     odb::dbMPin* mp = odb::dbMPin::create(mt);
@@ -641,7 +654,8 @@ TEST_F(TestStrapsSuite, FollowPinsWidthPitchAndSpecs)
   odb::dbSite* pat_site = getOrCreateSite("pat_site", 100, 1000);
   odb::dbSite* base_site = getOrCreateSite("base_site", 100, 1000);
   odb::dbSite* tall_site = getOrCreateSite("tall_site", 100, 2000);
-  pat_site->setRowPattern({{base_site, odb::dbOrientType::R0}});
+  pat_site->setRowPattern(
+      {{.site = base_site, .orientation = odb::dbOrientType::R0}});
   addRow("r_pat", pat_site, 2000, 2000, 160);
   // Only row-pattern row present -> still PDN-0190.
   EXPECT_LOGGER_ERROR(FollowPins(&cg, m(1), /*width=*/100), "PDN-0190");
@@ -723,7 +737,7 @@ TEST_F(TestStrapsSuite, FollowPinsRailsMultiHeightHybridAndModes)
   odb::dbSite* s_hybrid = getOrCreateSite("s_hybrid", 100, 1500);
   odb::dbSite* s_double = getOrCreateSite("s_double", 100, 2000);
   odb::dbSite* s_pat = getOrCreateSite("s_pat", 100, 1000);
-  s_pat->setRowPattern({{s1000, odb::dbOrientType::R0}});
+  s_pat->setRowPattern({{.site = s1000, .orientation = odb::dbOrientType::R0}});
 
   // Asymmetric inward-widened bottom pin [-60, 120] and top pin [880, 1060]
   // enclose a 100-wide rail centered on y=0 and y=1000 -> snapped to 0 & 1000.
@@ -800,8 +814,10 @@ TEST_F(TestStrapsSuite, FollowPinsRailsMultiHeightHybridAndModes)
                                              getLogger());
   CoreGrid cg(dom.get(), "core", false, {});
   auto fp_ring = std::make_unique<Rings>(
-      &cg, Rings::Layer{m(1), 400, 200}, Rings::Layer{m(2), 400, 200});
-  fp_ring->setOffset({300, 300, 300, 300});
+      &cg,
+      Rings::Layer{.layer = m(1), .width = 400, .spacing = 200},
+      Rings::Layer{.layer = m(2), .width = 400, .spacing = 200});
+  fp_ring->setOffset({.left = 300, .bottom = 300, .right = 300, .top = 300});
   cg.addRing(std::move(fp_ring));
 
   // Add M1 followpin so followpin_widths has M1, and configure M3 as
@@ -821,10 +837,12 @@ TEST_F(TestStrapsSuite, FollowPinsRailsMultiHeightHybridAndModes)
   fp1->clearShapes();
   EXPECT_EQ(fp1->getMaxBoundaryOverhang(), ov1);
 
-  for (ExtensionMode mode : {ExtensionMode::kCore,
-                             ExtensionMode::kRings,
-                             ExtensionMode::kBoundary,
-                             ExtensionMode::kPadRing}) {
+  for (ExtensionMode mode : {
+           ExtensionMode::kCore,
+           ExtensionMode::kRings,
+           ExtensionMode::kBoundary,
+           ExtensionMode::kPadRing,
+       }) {
     fp1->setExtend(mode);
     fp1->setExtendDistance(mode == ExtensionMode::kCore ? 300 : 0);
     fp1->makeShapes({});
@@ -894,9 +912,11 @@ TEST_F(TestStrapsSuite, PadDirectConnectionEdgeAllFourSides)
       8000,
       1000,
       2000,
-      {{"VDD", odb::dbSigType::POWER, m(1), {200, 400, 1000, 1600}, vdd_},
-       {"VDD", odb::dbSigType::POWER, m(2), {200, 400, 1000, 1600}, vdd_},
-       {"VDD", odb::dbSigType::POWER, v(1), {200, 400, 1000, 1600}, vdd_}});
+      {
+          {"VDD", odb::dbSigType::POWER, m(1), {200, 400, 1000, 1600}, vdd_},
+          {"VDD", odb::dbSigType::POWER, m(2), {200, 400, 1000, 1600}, vdd_},
+          {"VDD", odb::dbSigType::POWER, v(1), {200, 400, 1000, 1600}, vdd_},
+      });
   auto* pad_e = makePadInst(
       "PAD_E_NONPREF",
       "pad_e",
@@ -912,8 +932,10 @@ TEST_F(TestStrapsSuite, PadDirectConnectionEdgeAllFourSides)
       19000,
       2000,
       1000,
-      {{"VDD", odb::dbSigType::POWER, m(2), {400, 0, 1600, 800}, vdd_},
-       {"VDD", odb::dbSigType::POWER, m(1), {400, 0, 1600, 800}, vdd_}});
+      {
+          {"VDD", odb::dbSigType::POWER, m(2), {400, 0, 1600, 800}, vdd_},
+          {"VDD", odb::dbSigType::POWER, m(1), {400, 0, 1600, 800}, vdd_},
+      });
   auto* pad_s = makePadInst(
       "PAD_S_EDGE",
       "pad_s",
@@ -1077,7 +1099,7 @@ TEST_F(TestStrapsSuite, PadDirectConnectionEdgeAllFourSides)
 
   // Report & balance summary.
   std::vector<GridComponent*> comps{sw_p, se_p, sn_p, ss_p, &s_corner};
-  const std::string rep = captureLog([&]() {
+  const std::string rep = captureLog([&] {
     sw_p->report();
     s_corner.report();
     PadDirectConnectionStraps::reportConnectionBalance(comps);
@@ -1105,8 +1127,10 @@ TEST_F(TestStrapsSuite, PadDirectConnectionOverPadsGroupAndRefine)
       0,
       4000,
       1000,
-      {{"VDD", odb::dbSigType::POWER, m(2), {0, 200, 4000, 500}, vdd_},
-       {"VSS", odb::dbSigType::GROUND, m(2), {0, 500, 4000, 800}, vss_}});
+      {
+          {"VDD", odb::dbSigType::POWER, m(2), {0, 200, 4000, 500}, vdd_},
+          {"VSS", odb::dbSigType::GROUND, m(2), {0, 500, 4000, 800}, vss_},
+      });
   // Also create a WEST over-pad (vertical pad) to cover horizontal kOverPads.
   auto* pad_w = makePadInst(
       "PAD_OVER_W",
@@ -1115,8 +1139,10 @@ TEST_F(TestStrapsSuite, PadDirectConnectionOverPadsGroupAndRefine)
       6000,
       1000,
       4000,
-      {{"VDD", odb::dbSigType::POWER, m(3), {200, 0, 500, 4000}, vdd_},
-       {"VSS", odb::dbSigType::GROUND, m(3), {500, 0, 800, 4000}, vss_}});
+      {
+          {"VDD", odb::dbSigType::POWER, m(3), {200, 0, 500, 4000}, vdd_},
+          {"VSS", odb::dbSigType::GROUND, m(3), {500, 0, 800, 4000}, vss_},
+      });
   // Also create an edge-facing pad so unifyConnectionTypes mixed branch runs.
   auto* pad_n = makePadInst(
       "PAD_EDGE_N",
@@ -1260,7 +1286,7 @@ TEST_F(TestStrapsSuite, PadDirectConnectionOverPadsGroupAndRefine)
   EXPECT_EQ(refined_r.xMin(), 6000);
   EXPECT_EQ(refined_r.dx(), srect.dx());
 
-  const std::string rep = captureLog([&]() { ss_vdd->report(); });
+  const std::string rep = captureLog([&] { ss_vdd->report(); });
   EXPECT_THAT(rep, HasSubstr("Connection type: Over pads"));
 }
 
@@ -1391,7 +1417,7 @@ TEST_F(TestStrapsSuite, MacroEdgeConnectionRectAndPolygon)
       EXPECT_TRUE(me->isAutoInserted());
       EXPECT_FALSE(me->checkForRepairChannels());
       EXPECT_FALSE(me->allowDbPins());
-      rep += captureLog([&]() { me->report(); });
+      rep += captureLog([&] { me->report(); });
       macro_edge_count++;
     }
   }
@@ -1487,7 +1513,7 @@ TEST_F(TestStrapsSuite, RepairChannelParamsWidthTableAndBisection)
     EXPECT_FALSE(sp->getRect().intersects(odb::Rect(4800, 4000, 5200, 10000)));
   }
 
-  const std::string rep = captureLog([&]() { rcs.report(); });
+  const std::string rep = captureLog([&] { rcs.report(); });
   EXPECT_THAT(rep, HasSubstr("Repair area:"));
 
   // Walk continueRepairs all the way to isAtEndOfRepairOptions().
@@ -1633,7 +1659,7 @@ TEST_F(TestStrapsSuite, RepairChannelGridEndToEndAndUnrepairable)
 
   // allow == true: warns PDN-0178 and creates dbMarker, does NOT throw
   // PDN-0179.
-  const std::string warn_log = captureLog([&]() {
+  const std::string warn_log = captureLog([&] {
     RepairChannelStraps::repairGridChannels(
         &cg_fail, global_fail, obs_fail, /*allow=*/true, nullptr);
   });
@@ -1962,8 +1988,10 @@ TEST_F(TestStrapsSuite, PadDirectConnectionCornerCases)
       0,
       2000,
       1000,
-      {{"VDD", odb::dbSigType::POWER, m(2), {0, 200, 2000, 600}, vdd_},
-       {"VSS", odb::dbSigType::GROUND, m(5), {100, 100, 300, 300}, vss_}});
+      {
+          {"VDD", odb::dbSigType::POWER, m(2), {0, 200, 2000, 600}, vdd_},
+          {"VSS", odb::dbSigType::GROUND, m(5), {100, 100, 300, 300}, vss_},
+      });
   PadDirectConnectionStraps s_pin_ab(
       &cg, pad_pin_above->findITerm("VDD"), {}, null_counts);
   EXPECT_FALSE(s_pin_ab.canConnect());
@@ -1976,8 +2004,10 @@ TEST_F(TestStrapsSuite, PadDirectConnectionCornerCases)
       0,
       2000,
       1000,
-      {{"VDD", odb::dbSigType::POWER, m(2), {0, 200, 2000, 600}, vdd_},
-       {"VSS", odb::dbSigType::GROUND, m(3), {100, 300, 400, 500}, vss_}});
+      {
+          {"VDD", odb::dbSigType::POWER, m(2), {0, 200, 2000, 600}, vdd_},
+          {"VSS", odb::dbSigType::GROUND, m(3), {100, 300, 400, 500}, vss_},
+      });
   PadDirectConnectionStraps s_pin_hit(
       &cg, pad_pin_hit->findITerm("VDD"), {}, null_counts);
   EXPECT_FALSE(s_pin_hit.canConnect());
@@ -2031,8 +2061,10 @@ TEST_F(TestStrapsSuite, PadDirectConnectionCornerCases)
       11000,
       1000,
       4000,
-      {{"VDD", odb::dbSigType::POWER, m(2), {200, 0, 600, 4000}, vdd_},
-       {"VDD", odb::dbSigType::POWER, m(3), {200, 0, 600, 4000}, vdd_}});
+      {
+          {"VDD", odb::dbSigType::POWER, m(2), {200, 0, 600, 4000}, vdd_},
+          {"VDD", odb::dbSigType::POWER, m(3), {200, 0, 600, 4000}, vdd_},
+      });
   auto s_wov = std::make_unique<PadDirectConnectionStraps>(
       &cg,
       pad_w_ov->findITerm("VDD"),
@@ -2487,7 +2519,7 @@ TEST_F(TestStrapsSuite, RepairChannelHorizontalFeedBelowAndGridOwnership)
   }
   cg_rec.makeVias(gs_rec, obs_rec, obs_rec);
 
-  const std::string rec_log = captureLog([&]() {
+  const std::string rec_log = captureLog([&] {
     RepairChannelStraps::repairGridChannels(
         &cg_rec, gs_rec, obs_rec, /*allow=*/true, nullptr);
   });
@@ -2532,7 +2564,9 @@ TEST_F(TestStrapsSuite, StrapsFollowPinsObstructionsPolygonBacksideAndSkip)
 
   CoreGrid lcg(domain_.get(), "l_fp_core", false, {});
   auto lring = std::make_unique<Rings>(
-      &lcg, Rings::Layer{m(1), 400, 200}, Rings::Layer{m(2), 400, 200});
+      &lcg,
+      Rings::Layer{.layer = m(1), .width = 400, .spacing = 200},
+      Rings::Layer{.layer = m(2), .width = 400, .spacing = 200});
   lring->setNets({vdd_});
   lring->makeShapes({});
   lcg.addRing(std::move(lring));
@@ -2696,7 +2730,9 @@ TEST_F(TestStrapsSuite, RepairChannelStrapsRespectRealMacroHaloObstructions)
   mac->setWidth(3000);
   mac->setHeight(6000);
   for (auto [pname, sig] : std::vector<std::pair<const char*, odb::dbSigType>>{
-           {"VDD", odb::dbSigType::POWER}, {"VSS", odb::dbSigType::GROUND}}) {
+           {"VDD", odb::dbSigType::POWER},
+           {"VSS", odb::dbSigType::GROUND},
+       }) {
     auto* mt = odb::dbMTerm::create(mac, pname, odb::dbIoType::INOUT, sig);
     odb::dbBox::create(odb::dbMPin::create(mt), m(3), 0, 0, 3000, 6000);
   }
@@ -2716,11 +2752,11 @@ TEST_F(TestStrapsSuite, RepairChannelStrapsRespectRealMacroHaloObstructions)
   mac_r->findITerm("VSS")->connect(vss_);
 
   InstanceGrid ig_l(domain_.get(), "MacL", true, mac_l, {});
-  ig_l.addHalo({0, 0, 500, 0});
+  ig_l.addHalo({.left = 0, .bottom = 0, .right = 500, .top = 0});
   ig_l.addStrap(std::make_unique<Straps>(&ig_l, m(3), 200, 2000, 200));
 
   InstanceGrid ig_r(domain_.get(), "MacR", true, mac_r, {});
-  ig_r.addHalo({500, 0, 0, 0});
+  ig_r.addHalo({.left = 500, .bottom = 0, .right = 0, .top = 0});
   ig_r.addStrap(std::make_unique<Straps>(&ig_r, m(3), 200, 2000, 200));
 
   // Build real grid-level obstructions from both haloed InstanceGrids.
@@ -2818,7 +2854,9 @@ TEST_F(TestStrapsSuite, StrapsSweepBoundsClippingAndFollowPinEdgeCases)
   // with overlapping X projections [2500..7500] and [2500..5000] -> exercises
   // the run-merge loop (start <= last_end) for horizontal straps.
   const Region h_lshape(std::vector<odb::Rect>{
-      odb::Rect(2500, 3000, 7500, 5000), odb::Rect(2500, 5000, 5000, 7000)});
+      odb::Rect(2500, 3000, 7500, 5000),
+      odb::Rect(2500, 5000, 5000, 7000),
+  });
   EXPECT_EQ(h_strap.clipToExtent(odb::Rect(2000, 4800, 8000, 5200), h_lshape),
             std::vector<odb::Rect>{odb::Rect(2500, 4800, 7500, 5200)});
 
@@ -2827,7 +2865,9 @@ TEST_F(TestStrapsSuite, StrapsSweepBoundsClippingAndFollowPinEdgeCases)
   // [2500..7500] and [2500..5000] -> exercises the vertical run-merge loop.
   TestableStraps v_strap(&cg, m(2), 200, 1000, 200);
   const Region v_lshape(std::vector<odb::Rect>{
-      odb::Rect(3000, 2500, 5000, 7500), odb::Rect(5000, 2500, 7000, 5000)});
+      odb::Rect(3000, 2500, 5000, 7500),
+      odb::Rect(5000, 2500, 7000, 5000),
+  });
   EXPECT_EQ(v_strap.clipToExtent(odb::Rect(4800, 2000, 5200, 8000), v_lshape),
             std::vector<odb::Rect>{odb::Rect(4800, 2500, 5200, 7500)});
 
@@ -2914,11 +2954,15 @@ TEST_F(TestStrapsSuite, PadDirectConnectionRingRejections)
                                     4000,
                                     1000,
                                     2000,
-                                    {{"VDD",
-                                      odb::dbSigType::POWER,
-                                      m(1),
-                                      odb::Rect(200, 0, 800, 2000),
-                                      vdd_}});
+                                    {
+                                        {
+                                            "VDD",
+                                            odb::dbSigType::POWER,
+                                            m(1),
+                                            odb::Rect(200, 0, 800, 2000),
+                                            vdd_,
+                                        },
+                                    });
   odb::dbBox::create(pad_obs_above->getMaster(), m(3), 0, 0, 1000, 2000);
   {
     PadDirectConnectionStraps p(
@@ -2927,19 +2971,28 @@ TEST_F(TestStrapsSuite, PadDirectConnectionRingRejections)
   }
 
   //    (b) Another MTerm pin geometry on layer ABOVE routing_layer (M3).
-  auto* pad_pin_above = makePadInst(
-      "PAD_PIN_ABOVE",
-      "u_pad_pin_above",
-      0,
-      7000,
-      1000,
-      2000,
-      {{"VDD", odb::dbSigType::POWER, m(1), odb::Rect(200, 0, 800, 2000), vdd_},
-       {"VSS",
-        odb::dbSigType::GROUND,
-        m(3),
-        odb::Rect(0, 0, 1000, 2000),
-        vss_}});
+  auto* pad_pin_above = makePadInst("PAD_PIN_ABOVE",
+                                    "u_pad_pin_above",
+                                    0,
+                                    7000,
+                                    1000,
+                                    2000,
+                                    {
+                                        {
+                                            "VDD",
+                                            odb::dbSigType::POWER,
+                                            m(1),
+                                            odb::Rect(200, 0, 800, 2000),
+                                            vdd_,
+                                        },
+                                        {
+                                            "VSS",
+                                            odb::dbSigType::GROUND,
+                                            m(3),
+                                            odb::Rect(0, 0, 1000, 2000),
+                                            vss_,
+                                        },
+                                    });
   {
     PadDirectConnectionStraps p(
         &cg, pad_pin_above->findITerm("VDD"), {}, pin_counts);
@@ -2947,19 +3000,28 @@ TEST_F(TestStrapsSuite, PadDirectConnectionRingRejections)
   }
 
   //    (c) Another MTerm pin on routing_layer (M2) intersecting the ring pin.
-  auto* pad_pin_same = makePadInst(
-      "PAD_PIN_SAME",
-      "u_pad_pin_same",
-      0,
-      10000,
-      1000,
-      2000,
-      {{"VDD", odb::dbSigType::POWER, m(1), odb::Rect(200, 0, 800, 2000), vdd_},
-       {"VSS",
-        odb::dbSigType::GROUND,
-        m(2),
-        odb::Rect(300, 500, 700, 1500),
-        vss_}});
+  auto* pad_pin_same = makePadInst("PAD_PIN_SAME",
+                                   "u_pad_pin_same",
+                                   0,
+                                   10000,
+                                   1000,
+                                   2000,
+                                   {
+                                       {
+                                           "VDD",
+                                           odb::dbSigType::POWER,
+                                           m(1),
+                                           odb::Rect(200, 0, 800, 2000),
+                                           vdd_,
+                                       },
+                                       {
+                                           "VSS",
+                                           odb::dbSigType::GROUND,
+                                           m(2),
+                                           odb::Rect(300, 500, 700, 1500),
+                                           vss_,
+                                       },
+                                   });
   {
     PadDirectConnectionStraps p(
         &cg, pad_pin_same->findITerm("VDD"), {}, pin_counts);
@@ -2973,11 +3035,15 @@ TEST_F(TestStrapsSuite, PadDirectConnectionRingRejections)
                                  9000,
                                  1000,
                                  2000,
-                                 {{"VDD",
-                                   odb::dbSigType::POWER,
-                                   m(1),
-                                   odb::Rect(200, 0, 800, 2000),
-                                   vdd_}});
+                                 {
+                                     {
+                                         "VDD",
+                                         odb::dbSigType::POWER,
+                                         m(1),
+                                         odb::Rect(200, 0, 800, 2000),
+                                         vdd_,
+                                     },
+                                 });
   {
     PadDirectConnectionStraps p(
         &cg, pad_center->findITerm("VDD"), {}, pin_counts);
@@ -3003,22 +3069,30 @@ TEST_F(TestStrapsSuite, PadDirectConnectionEdgeFiltersMaxWidthAndCut)
                                13000,
                                1000,
                                1000,
-                               {{"VDD",
-                                 odb::dbSigType::POWER,
-                                 m(1),
-                                 odb::Rect(500, 200, 1000, 800),
-                                 vdd_}});
+                               {
+                                   {
+                                       "VDD",
+                                       odb::dbSigType::POWER,
+                                       m(1),
+                                       odb::Rect(500, 200, 1000, 800),
+                                       vdd_,
+                                   },
+                               });
   auto* pad_south = makePadInst("PAD_S_EDGE",
                                 "u_pad_south",
                                 13000,
                                 0,
                                 1000,
                                 1000,
-                                {{"VDD",
-                                  odb::dbSigType::POWER,
-                                  m(2),
-                                  odb::Rect(200, 500, 800, 1000),
-                                  vdd_}});
+                                {
+                                    {
+                                        "VDD",
+                                        odb::dbSigType::POWER,
+                                        m(2),
+                                        odb::Rect(200, 500, 800, 1000),
+                                        vdd_,
+                                    },
+                                });
 
   // Create a dummy InstanceGrid to own a shape that isTargetShape must reject.
   odb::dbMaster* dummy_mac = odb::dbMaster::create(lib(), "INST_TARGET_MAC");
@@ -3145,22 +3219,30 @@ TEST_F(TestStrapsSuite, PadDirectConnectionEdgeFiltersMaxWidthAndCut)
                                   19000,
                                   1000,
                                   1000,
-                                  {{"VDD",
-                                    odb::dbSigType::POWER,
-                                    m(2),
-                                    odb::Rect(200, 0, 800, 500),
-                                    vdd_}});
+                                  {
+                                      {
+                                          "VDD",
+                                          odb::dbSigType::POWER,
+                                          m(2),
+                                          odb::Rect(200, 0, 800, 500),
+                                          vdd_,
+                                      },
+                                  });
     auto* pad_e_cut = makePadInst("PAD_E_CUT",
                                   "u_pad_e_cut",
                                   19000,
                                   13000,
                                   1000,
                                   1000,
-                                  {{"VDD",
-                                    odb::dbSigType::POWER,
-                                    m(1),
-                                    odb::Rect(0, 200, 500, 800),
-                                    vdd_}});
+                                  {
+                                      {
+                                          "VDD",
+                                          odb::dbSigType::POWER,
+                                          m(1),
+                                          odb::Rect(0, 200, 500, 800),
+                                          vdd_,
+                                      },
+                                  });
     other_shapes[m(3)].insert(
         std::make_shared<Shape>(m(3),
                                 vdd_,
@@ -3219,11 +3301,15 @@ TEST_F(TestStrapsSuite, PadDirectConnectionOverPadsCutFallbackAndRefine)
                                15500,
                                1000,
                                2000,
-                               {{"VDD",
-                                 odb::dbSigType::POWER,
-                                 m(1),
-                                 odb::Rect(200, 0, 800, 2000),
-                                 vdd_}});
+                               {
+                                   {
+                                       "VDD",
+                                       odb::dbSigType::POWER,
+                                       m(1),
+                                       odb::Rect(200, 0, 800, 2000),
+                                       vdd_,
+                                   },
+                               });
   auto p_over = std::make_unique<PadDirectConnectionStraps>(
       &cg,
       pad_over->findITerm("VDD"),
@@ -3322,11 +3408,15 @@ TEST_F(TestStrapsSuite, PadDirectConnectionOverPadsCutFallbackAndRefine)
                                  0,
                                  2000,
                                  1000,
-                                 {{"VDD",
-                                   odb::dbSigType::POWER,
-                                   m(1),
-                                   odb::Rect(0, 200, 2000, 800),
-                                   vdd_}});
+                                 {
+                                     {
+                                         "VDD",
+                                         odb::dbSigType::POWER,
+                                         m(1),
+                                         odb::Rect(0, 200, 2000, 800),
+                                         vdd_,
+                                     },
+                                 });
   {
     CoreGrid cg_s(domain_.get(), "pad_over_s_cg", false, {});
     cg_s.addConnect(std::make_unique<Connect>(&cg_s, m(1), m(2)));
@@ -3909,10 +3999,9 @@ TEST_F(TestStrapsSuite, RepairChannelStrapsYTrimPieceOrderAndSnapFallback)
     const auto chs = RepairChannelStraps::findRepairChannels(&cg_h, obs);
     bool saw_trimmed_m3 = false;
     for (const auto& ch : chs) {
-      if (ch.connect_to == m(2) && ch.target->getLayer() == m(3)) {
-        if (ch.available_area.dy() < ch.area.dy()) {
-          saw_trimmed_m3 = true;
-        }
+      if (ch.connect_to == m(2) && ch.target->getLayer() == m(3)
+          && ch.available_area.dy() < ch.area.dy()) {
+        saw_trimmed_m3 = true;
       }
     }
     EXPECT_TRUE(saw_trimmed_m3);
