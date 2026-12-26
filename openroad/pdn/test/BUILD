@@ -578,6 +578,7 @@ cc_test(
         "//openroad/utl",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
+        "@spdlog",
     ],
 )
 
