@@ -708,3 +708,25 @@ cc_test(
         "@googletest//:gtest_main",
     ],
 )
+
+cc_test(
+    name = "pdn_grid_unittest",
+    srcs = [
+        "cpp/PdnTest.h",
+        "cpp/TestPDNGrid.cpp",
+    ],
+    # grid.h and PdnTest.h's includes are internal headers.
+    features = ["-layering_check"],
+    deps = [
+        "//openroad/odb/src/db",
+        "//openroad/odb/src/lefin",
+        "//openroad/pdn",
+        "//openroad/tst",
+        "//openroad/tst:db_fixture",
+        "//openroad/tst:physical_builder",
+        "//openroad/utl",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+        "@spdlog",
+    ],
+)
