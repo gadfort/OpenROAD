@@ -814,7 +814,8 @@ TEST_F(TestRings,
   two_net_l.setOffset({0, 0, 0, 0});
   two_net_l.makeShapes({});
   // Collect all VSS shapes and verify: (a) 6 edges exist, (b) concave step
-  // arms start at (8600, 8600) instead of intruding into VDD at (8000, 8000).
+  // segments start at (8600, 8600) instead of intruding into VDD at (8000,
+  // 8000).
   std::vector<ShapeTuple> vss_l;
   for (const auto& t : collectShapes(two_net_l)) {
     if (std::get<1>(t) == vss_) {
@@ -1111,7 +1112,7 @@ TEST_F(TestRings, MakeWithRoutingObstructionCutsRingArmWithLayerSpacing)
   v_layer_->setSpacing(200);
 
   // Core [4000..16000], offset 500 -> inner [3500..16500].
-  // Width 400 -> top H arm is [3100, 16500, 16900, 16900].
+  // Width 400 -> top H side is [3100, 16500, 16900, 16900].
   Rings ring(core_grid_.get(),
              Rings::Layer{h_layer_, 400, 200},
              Rings::Layer{v_layer_, 400, 200});
@@ -1121,20 +1122,20 @@ TEST_F(TestRings, MakeWithRoutingObstructionCutsRingArmWithLayerSpacing)
   Shape::ShapeTreeMap shapes;
   Shape::ObstructionTreeMap obstructions;
 
-  // Routing obstruction on M3 spanning x=[9000, 11000] across the top arm.
+  // Routing obstruction on M3 spanning x=[9000, 11000] across the top side.
   auto obs_h = std::make_shared<Shape>(
       h_layer_, odb::Rect(9000, 16400, 11000, 17000), Shape::kFixed);
   obs_h->setObstruction(obs_h->getRect());
   obstructions[h_layer_].insert(obs_h);
 
-  // Obstruction on M1 (different layer) crossing the bottom arm -> ignored.
+  // Obstruction on M1 (different layer) crossing the bottom side -> ignored.
   auto obs_other_layer = std::make_shared<Shape>(
       stack_.routing[0], odb::Rect(9000, 3000, 11000, 3600), Shape::kFixed);
   obs_other_layer->setObstruction(obs_other_layer->getRect());
   obstructions[stack_.routing[0]].insert(obs_other_layer);
 
-  // Vertical obstruction on M4 crossing the left vertical arm y=[9000..11000],
-  // AND full-arm wipeout obstruction on M4 covering the entire right arm.
+  // Vertical obstruction on M4 crossing the left vertical side y=[9000..11000],
+  // AND full-side wipeout obstruction on M4 covering the entire right side.
   auto obs_v_left = std::make_shared<Shape>(
       v_layer_, odb::Rect(3000, 9000, 3600, 11000), Shape::kFixed);
   obs_v_left->setObstruction(obs_v_left->getRect());
@@ -1147,9 +1148,9 @@ TEST_F(TestRings, MakeWithRoutingObstructionCutsRingArmWithLayerSpacing)
   EXPECT_TRUE(ring.make(shapes, obstructions));
 
   constexpr auto kRing = odb::dbWireShapeType::RING;
-  // Top H arm [3100..16900] cut -> [3100..8800] & [11200..16900];
-  // Left V arm [3100..16900] cut -> [3100..8800] & [11200..16900];
-  // Right V arm completely wiped out; bottom H arm intact.
+  // Top H side [3100..16900] cut -> [3100..8800] & [11200..16900];
+  // Left V side [3100..16900] cut -> [3100..8800] & [11200..16900];
+  // Right V side completely wiped out; bottom H side intact.
   EXPECT_THAT(
       collectShapes(ring),
       UnorderedElementsAre(
@@ -1193,10 +1194,10 @@ TEST_F(TestRings, MakeIgnoresOwnGridObsAndCutsAroundOtherGridObs)
   Shape::ShapeTreeMap shapes;
   Shape::ObstructionTreeMap obstructions;
 
-  // GridObsShape belonging to core_grid_ on the bottom arm -> ignored.
+  // GridObsShape belonging to core_grid_ on the bottom side -> ignored.
   obstructions[h_layer_].insert(std::make_shared<GridObsShape>(
       h_layer_, odb::Rect(9000, 3000, 11000, 3600), core_grid_.get()));
-  // GridObsShape belonging to other_grid on the top arm -> cuts top arm.
+  // GridObsShape belonging to other_grid on the top side -> cuts top side.
   obstructions[h_layer_].insert(std::make_shared<GridObsShape>(
       h_layer_, odb::Rect(9000, 16400, 11000, 17000), &other_grid));
 
@@ -1216,7 +1217,7 @@ TEST_F(TestRings, MakeIgnoresOwnGridObsAndCutsAroundOtherGridObs)
               v_layer_, vdd_, odb::Rect(16500, 3100, 16900, 16900), kRing)));
 }
 
-TEST_F(TestRings, MakeSingleLayerRingWithObstructionKeepsCornersAndCutsTopArm)
+TEST_F(TestRings, MakeSingleLayerRingWithObstructionKeepsCornersAndCutsTopSide)
 {
   h_layer_->setSpacing(200);
 
@@ -1238,7 +1239,7 @@ TEST_F(TestRings, MakeSingleLayerRingWithObstructionKeepsCornersAndCutsTopArm)
 
   constexpr auto kRing = odb::dbWireShapeType::RING;
   // Same-layer corners remain intact (areIntersectionsAllowed() == true), while
-  // the top arm is split around the external obstruction.
+  // the top side is split around the external obstruction.
   EXPECT_THAT(
       collectShapes(ring),
       UnorderedElementsAre(
@@ -1252,7 +1253,7 @@ TEST_F(TestRings, MakeSingleLayerRingWithObstructionKeepsCornersAndCutsTopArm)
               h_layer_, vdd_, odb::Rect(16500, 3100, 16900, 16900), kRing)));
 }
 
-TEST_F(TestRings, MakeWithSameNetPadObsPreservesArmAndDiffNetObsCutsArm)
+TEST_F(TestRings, MakeWithSameNetPadObsPreservesSideAndDiffNetObsCutsSide)
 {
   h_layer_->setSpacing(200);
   v_layer_->setSpacing(200);
@@ -1266,7 +1267,7 @@ TEST_F(TestRings, MakeWithSameNetPadObsPreservesArmAndDiffNetObsCutsArm)
   Shape::ShapeTreeMap shapes;
   Shape::ObstructionTreeMap obstructions;
 
-  // Same-net pad metal overlapping bottom arm -> allowed to merge, NOT cut.
+  // Same-net pad metal overlapping bottom side -> allowed to merge, NOT cut.
   auto same_net_pad
       = std::make_shared<Shape>(h_layer_,
                                 vdd_,
@@ -1276,7 +1277,8 @@ TEST_F(TestRings, MakeWithSameNetPadObsPreservesArmAndDiffNetObsCutsArm)
   same_net_pad->setObstruction(same_net_pad->getRect());
   obstructions[h_layer_].insert(same_net_pad);
 
-  // Different-net (VSS) pad metal overlapping top arm -> MUST cut VDD ring arm.
+  // Different-net (VSS) pad metal overlapping top side -> MUST cut VDD ring
+  // side.
   auto diff_net_pad
       = std::make_shared<Shape>(h_layer_,
                                 vss_,
