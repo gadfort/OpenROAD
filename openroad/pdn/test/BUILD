@@ -643,3 +643,25 @@ cc_test(
         "@spdlog",
     ],
 )
+
+cc_test(
+    name = "pdn_rings_unittest",
+    srcs = [
+        "cpp/PdnTest.h",
+        "cpp/TestPDNRings.cpp",
+    ],
+    # rings.h and PdnTest.h's includes are internal headers.
+    features = ["-layering_check"],
+    deps = [
+        "//openroad/odb/src/db",
+        "//openroad/odb/src/lefin",
+        "//openroad/pdn",
+        "//openroad/tst",
+        "//openroad/tst:db_fixture",
+        "//openroad/tst:physical_builder",
+        "//openroad/utl",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+        "@spdlog",
+    ],
+)
