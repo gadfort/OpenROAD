@@ -484,6 +484,7 @@ cc_test(
     deps = [
         "//:ord",
         "//openroad/odb/src/db",
+        "//openroad/odb/src/lefin",
         "//openroad/pdn",
         "//openroad/tst",
         "//openroad/tst:physical_builder",
