@@ -13,11 +13,13 @@
 #include "RDLNet.h"
 #include "RDLRouter.h"
 #include "RDLSegment.h"
+#include "boost/geometry/geometry.hpp"
 #include "gtest/gtest.h"
 #include "odb/PtrSetMap.h"
 #include "odb/db.h"
 #include "odb/dbTypes.h"
 #include "odb/geom.h"
+#include "odb/geom_boost.h"
 #include "odb/lefin.h"
 #include "tst/logger_checks.h"
 #include "tst/physical_builder.h"
@@ -154,6 +156,102 @@ class RDLRouterTest : public PadTestFixture
     EXPECT_TRUE(reaches_dst) << "Routed shapes on " << net->getName()
                              << " do not form a connected path from source to "
                                 "dest pin";
+  }
+
+  // Verifies multi-net physical DRC invariants across a routed design:
+  // 1) Cross-net wire-to-wire spacing >= min_spacing (both orthogonal rects
+  //    and 45-degree OCTILINEAR polygons).
+  // 2) No 90-degree corner notches: every pair of intersecting perpendicular
+  //    H/V wire boxes on the same net overlaps by at least width x width.
+  // 3) No acute angles (< 90 deg) anywhere along committed route_pts_.
+  void verifyDesignRules(const RDLRouter& router,
+                         const std::vector<odb::dbNet*>& nets,
+                         odb::dbTechLayer* expected_layer,
+                         int expected_width,
+                         int min_spacing) const
+  {
+    using BgPolygon = boost::geometry::model::polygon<odb::Point>;
+    auto make_bg_poly = [](const std::vector<odb::Point>& pts) {
+      BgPolygon poly;
+      poly.outer().assign(pts.begin(), pts.end());
+      boost::geometry::correct(poly);
+      return poly;
+    };
+
+    struct WireShape
+    {
+      odb::dbNet* net;
+      BgPolygon poly;
+    };
+    std::vector<WireShape> all_wires;
+
+    for (odb::dbNet* net : nets) {
+      std::vector<odb::Rect> horiz_boxes;
+      std::vector<odb::Rect> vert_boxes;
+      for (odb::dbSWire* sw : net->getSWires()) {
+        for (odb::dbSBox* box : sw->getWires()) {
+          if (box->isVia() || box->getTechLayer() != expected_layer) {
+            continue;
+          }
+          if (box->getDirection() == odb::dbSBox::OCTILINEAR) {
+            all_wires.push_back({net, make_bg_poly(box->getOct().getPoints())});
+          } else {
+            const odb::Rect rect = box->getBox();
+            all_wires.push_back({net, make_bg_poly(rect.getPoints())});
+            if (rect.dx() > rect.dy()) {
+              horiz_boxes.push_back(rect);
+            } else if (rect.dy() > rect.dx()) {
+              vert_boxes.push_back(rect);
+            }
+          }
+        }
+      }
+      // Check every 90-degree H/V corner has full width x width overlap.
+      for (const odb::Rect& h : horiz_boxes) {
+        for (const odb::Rect& v : vert_boxes) {
+          if (h.intersects(v)) {
+            const odb::Rect inter = h.intersect(v);
+            EXPECT_GE(inter.dx(), expected_width)
+                << "Corner notch on " << net->getName() << " between " << h
+                << " and " << v;
+            EXPECT_GE(inter.dy(), expected_width)
+                << "Corner notch on " << net->getName() << " between " << h
+                << " and " << v;
+          }
+        }
+      }
+    }
+
+    // Check cross-net wire-to-wire spacing (exact Euclidean polygon distance).
+    for (size_t i = 0; i < all_wires.size(); ++i) {
+      for (size_t j = i + 1; j < all_wires.size(); ++j) {
+        if (all_wires[i].net == all_wires[j].net) {
+          continue;
+        }
+        const double dist
+            = boost::geometry::distance(all_wires[i].poly, all_wires[j].poly);
+        EXPECT_GE(dist, static_cast<double>(min_spacing) - 1e-3)
+            << "Spacing violation (" << dist << " < " << min_spacing
+            << ") between " << all_wires[i].net->getName() << " and "
+            << all_wires[j].net->getName();
+      }
+    }
+
+    // Check no acute angles (< 90 deg) in any routed segment's point chain.
+    for (const auto& rdl_net : router.getRoutes()) {
+      for (const auto& seg : rdl_net->getSegments()) {
+        const auto& pts = seg->getRoutePoints();
+        for (size_t i = 1; i + 1 < pts.size(); ++i) {
+          const int64_t dx0 = pts[i].x() - pts[i - 1].x();
+          const int64_t dy0 = pts[i].y() - pts[i - 1].y();
+          const int64_t dx1 = pts[i + 1].x() - pts[i].x();
+          const int64_t dy1 = pts[i + 1].y() - pts[i].y();
+          EXPECT_GE(dx0 * dx1 + dy0 * dy1, 0)
+              << "Acute angle on " << rdl_net->getNet()->getName() << " at ("
+              << pts[i].x() << ", " << pts[i].y() << ")";
+        }
+      }
+    }
   }
 
   odb::dbTechLayer* m2_{nullptr};
@@ -1188,6 +1286,468 @@ TEST_F(RDLRouterTest, TwoPortBumpRotatedInstancesAndAsymmetricViaEnclosure)
       asym_via,
       {p_rot_pin.center()},
       /*forbidden_obs=*/{block_->findInst("obs_r180")->getBBox()->getBox()});
+}
+
+TEST_F(RDLRouterTest, MultiNetSpacingDrcCornerNotchesAndCorrectEndPointCoverage)
+{
+  // 1) 4 tightly spaced parallel/offset orthogonal nets plus a 5th reverse
+  //    quadrant net, forcing bends in all 4 H<->V turn directions.
+  std::vector<odb::dbNet*> ortho_nets;
+  std::vector<odb::Rect> src_boxes;
+  std::vector<odb::Rect> dst_boxes;
+  for (int i = 0; i < 4; ++i) {
+    odb::dbNet* net
+        = odb::dbNet::create(block_, ("n_bus_" + std::to_string(i)).c_str());
+    odb::dbITerm* b = connectNewInst(bump_m3_,
+                                     ("b_bus_" + std::to_string(i)).c_str(),
+                                     {10000 + i * 4000, 10000},
+                                     net);
+    odb::dbITerm* p = connectNewInst(pad_m3_,
+                                     ("p_bus_" + std::to_string(i)).c_str(),
+                                     {26000 + i * 4000, 26000},
+                                     net);
+    ortho_nets.push_back(net);
+    src_boxes.push_back(b->getBBox());
+    dst_boxes.push_back(p->getBBox());
+  }
+  // Reverse quadrant net (NE -> SW) exercising opposite corner extension signs.
+  odb::dbNet* n_rev = odb::dbNet::create(block_, "n_rev");
+  odb::dbITerm* b_rev
+      = connectNewInst(bump_m3_, "b_rev", {70000, 70000}, n_rev);
+  odb::dbITerm* p_rev = connectNewInst(pad_m3_, "p_rev", {54000, 54000}, n_rev);
+  ortho_nets.push_back(n_rev);
+  src_boxes.push_back(b_rev->getBBox());
+  dst_boxes.push_back(p_rev->getBBox());
+
+  const odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
+  RDLRouter ortho_router(getLogger(),
+                         block_,
+                         m3_,
+                         nullptr,
+                         nullptr,
+                         empty_map,
+                         /*width=*/1000,
+                         /*spacing=*/1000,
+                         /*allow45=*/false,
+                         /*fixed=*/false,
+                         2.0f,
+                         10);
+  ortho_router.route(ortho_nets);
+
+  EXPECT_TRUE(ortho_router.getFailedRoutes().empty());
+  for (size_t i = 0; i < ortho_nets.size(); ++i) {
+    verifyRoutedNet(ortho_nets[i],
+                    m3_,
+                    1000,
+                    odb::dbWireType::ROUTED,
+                    src_boxes[i],
+                    dst_boxes[i]);
+  }
+  verifyDesignRules(ortho_router, ortho_nets, m3_, 1000, 1000);
+
+  // 2) 3 tightly spaced parallel 45-degree diagonal nets verifying cross-net
+  //    diagonal clearance (commitRoute 45-degree edge obstruction) and zero
+  //    acute angles.
+  auto db45 = utl::UniquePtrWithDeleter<odb::dbDatabase>(
+      odb::dbDatabase::create(), &odb::dbDatabase::destroy);
+  odb::dbTech* t45 = tst::makeTech(db45.get(), "t45_drc", kDbuPerMicron);
+  odb::dbTechLayer* rdl45
+      = tst::addRoutingLayer(t45, "M3", {.width = 1000, .pitch = 2000});
+  rdl45->setSpacing(1000);
+  odb::dbLib* l45 = tst::makeLib(db45.get(), t45, "l45_drc");
+  odb::dbBlock* blk45
+      = tst::makeBlock(db45.get(), t45, {0, 0, 80000, 80000}, "b45_drc");
+  odb::dbTrackGrid* tg45 = odb::dbTrackGrid::create(blk45, rdl45);
+  tg45->addGridPatternX(2000, 38, 2000);
+  tg45->addGridPatternY(2000, 38, 2000);
+
+  odb::dbMaster* bm45 = tst::makeMaster(l45,
+                                        "BM45",
+                                        2000,
+                                        2000,
+                                        {{.name = "PAD",
+                                          .io_type = odb::dbIoType::INOUT,
+                                          .layer = rdl45,
+                                          .rect = {0, 0, 2000, 2000}}},
+                                        odb::dbMasterType::COVER_BUMP);
+  odb::dbMaster* pm45 = tst::makeMaster(l45,
+                                        "PM45",
+                                        2000,
+                                        2000,
+                                        {{.name = "PAD",
+                                          .io_type = odb::dbIoType::INOUT,
+                                          .layer = rdl45,
+                                          .rect = {0, 0, 2000, 2000}}},
+                                        odb::dbMasterType::PAD);
+
+  std::vector<odb::dbNet*> diag_nets;
+  std::vector<odb::Rect> diag_src;
+  std::vector<odb::Rect> diag_dst;
+  for (int i = 0; i < 3; ++i) {
+    odb::dbNet* net
+        = odb::dbNet::create(blk45, ("n_diag_" + std::to_string(i)).c_str());
+    odb::dbInst* bi
+        = odb::dbInst::create(blk45, bm45, ("bd_" + std::to_string(i)).c_str());
+    bi->setOrigin(10000 + i * 6000, 10000);
+    bi->setPlacementStatus(odb::dbPlacementStatus::FIRM);
+    bi->findITerm("PAD")->connect(net);
+
+    odb::dbInst* pi
+        = odb::dbInst::create(blk45, pm45, ("pd_" + std::to_string(i)).c_str());
+    pi->setOrigin(34000 + i * 6000, 34000);
+    pi->setPlacementStatus(odb::dbPlacementStatus::FIRM);
+    pi->findITerm("PAD")->connect(net);
+
+    diag_nets.push_back(net);
+    diag_src.push_back(bi->getBBox()->getBox());
+    diag_dst.push_back(pi->getBBox()->getBox());
+  }
+
+  RDLRouter diag_router(getLogger(),
+                        blk45,
+                        rdl45,
+                        nullptr,
+                        nullptr,
+                        empty_map,
+                        /*width=*/1000,
+                        /*spacing=*/1000,
+                        /*allow45=*/true,
+                        /*fixed=*/false,
+                        2.0f,
+                        10);
+  diag_router.route(diag_nets);
+
+  EXPECT_TRUE(diag_router.getFailedRoutes().empty());
+  for (size_t i = 0; i < diag_nets.size(); ++i) {
+    EXPECT_GT(countWireBoxes(diag_nets[i], odb::dbSBox::OCTILINEAR, true), 0);
+    verifyRoutedNet(diag_nets[i],
+                    rdl45,
+                    1000,
+                    odb::dbWireType::ROUTED,
+                    diag_src[i],
+                    diag_dst[i]);
+  }
+  verifyDesignRules(diag_router, diag_nets, rdl45, 1000, 1000);
+
+  // 3) Explicit correctEndPoint() check: routing a 2000-wide wire onto a
+  //    narrow 400x400 pin must produce a terminal wire box that completely
+  //    covers the narrow pin rect.
+  odb::dbMaster* narrow_pin_pad
+      = makePadMaster("TINY_PIN_PAD", m3_, {800, 800, 1200, 1200}, 2000, 2000);
+  odb::dbNet* n_wide = odb::dbNet::create(block_, "n_wide_endpoint");
+  connectNewInst(bump_m3_, "b_wide_ep", {10000, 80000}, n_wide);
+  odb::dbITerm* narrow_it
+      = connectNewInst(narrow_pin_pad, "p_wide_ep", {30000, 80000}, n_wide);
+  const odb::Rect narrow_rect = narrow_it->getBBox();
+
+  RDLRouter wide_router(getLogger(),
+                        block_,
+                        m3_,
+                        nullptr,
+                        nullptr,
+                        empty_map,
+                        /*width=*/2000,
+                        /*spacing=*/1000,
+                        /*allow45=*/false,
+                        /*fixed=*/false,
+                        2.0f,
+                        5);
+  wide_router.route({n_wide});
+  EXPECT_TRUE(wide_router.getFailedRoutes().empty());
+  bool fully_covers_narrow_pin = false;
+  for (odb::dbSWire* sw : n_wide->getSWires()) {
+    for (odb::dbSBox* box : sw->getWires()) {
+      if (!box->isVia() && box->getBox().contains(narrow_rect)) {
+        fully_covers_narrow_pin = true;
+      }
+    }
+  }
+  EXPECT_TRUE(fully_covers_narrow_pin);
+}
+
+TEST_F(RDLRouterTest, MultiDestinationFallback45RipupAndStagnationEarlyStop)
+{
+  // 1) Multi-destination fallback (hasNextTerminal re-queueing):
+  //    Bump b_fb has closer pad p_blocked (completely boxed in by M3 OBS) and
+  //    farther pad p_open (reachable). Router must fail p_blocked, re-queue,
+  //    and route to p_open.
+  odb::dbObstruction::create(block_, m3_, 17000, 7000, 25000, 9000);
+  odb::dbObstruction::create(block_, m3_, 17000, 13000, 25000, 15000);
+  odb::dbObstruction::create(block_, m3_, 17000, 7000, 19000, 15000);
+  odb::dbObstruction::create(block_, m3_, 23000, 7000, 25000, 15000);
+
+  odb::dbNet* n_fb = odb::dbNet::create(block_, "n_fallback");
+  odb::dbITerm* b_fb = connectNewInst(bump_m3_, "b_fb", {10000, 10000}, n_fb);
+  odb::dbITerm* p_blocked
+      = connectNewInst(pad_m3_, "p_fb_blocked", {20000, 10000}, n_fb);
+  odb::dbITerm* p_open
+      = connectNewInst(pad_m3_, "p_fb_open", {34000, 10000}, n_fb);
+
+  const odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
+  RDLRouter fb_router(getLogger(),
+                      block_,
+                      m3_,
+                      nullptr,
+                      nullptr,
+                      empty_map,
+                      1000,
+                      1000,
+                      false,
+                      false,
+                      2.0f,
+                      5);
+  fb_router.route({n_fb});
+  EXPECT_TRUE(fb_router.getFailedRoutes().empty());
+  ASSERT_EQ(fb_router.getRoutes().size(), 1);
+  EXPECT_TRUE(fb_router.getRoutes()[0]->isRouted(b_fb, p_open));
+  EXPECT_FALSE(fb_router.getRoutes()[0]->isRouted(b_fb, p_blocked));
+  verifyRoutedNet(n_fb,
+                  m3_,
+                  1000,
+                  odb::dbWireType::ROUTED,
+                  b_fb->getBBox(),
+                  p_open->getBBox());
+
+  // 2) 45-degree ripup-and-reroute (verifies uncommitRoute restores 45-deg
+  //    edges and reroutes cleanly with full DRC compliance):
+  odb::dbObstruction::create(block_, m3_, 14000, 62000, 28000, 64000);
+  odb::dbObstruction::create(block_, m3_, 14000, 56000, 16000, 64000);
+  odb::dbObstruction::create(block_, m3_, 26000, 56000, 28000, 64000);
+  odb::dbObstruction::create(block_, m3_, 14000, 56000, 18000, 58000);
+  odb::dbObstruction::create(block_, m3_, 24000, 56000, 28000, 58000);
+
+  odb::dbNet* n_s45 = odb::dbNet::create(block_, "n_short_45");
+  odb::dbNet* n_l45 = odb::dbNet::create(block_, "n_long_45");
+  odb::dbITerm* bs45 = connectNewInst(bump_m3_, "bs45", {16000, 52000}, n_s45);
+  odb::dbITerm* ps45 = connectNewInst(pad_m3_, "ps45", {24000, 52000}, n_s45);
+  odb::dbITerm* bl45 = connectNewInst(bump_m3_, "bl45", {20000, 40000}, n_l45);
+  odb::dbITerm* pl45 = connectNewInst(pad_m3_, "pl45", {20000, 58000}, n_l45);
+
+  RDLRouter rip45_router(getLogger(),
+                         block_,
+                         m3_,
+                         nullptr,
+                         nullptr,
+                         empty_map,
+                         1000,
+                         1000,
+                         /*allow45=*/true,
+                         false,
+                         2.0f,
+                         10);
+  rip45_router.route({n_s45, n_l45});
+  EXPECT_TRUE(rip45_router.getFailedRoutes().empty());
+  bool escalated_45 = false;
+  for (const auto& rdl_net : rip45_router.getRoutes()) {
+    if (rdl_net->getNet() == n_l45) {
+      ASSERT_EQ(rdl_net->getSegments().size(), 1);
+      EXPECT_GE(rdl_net->getSegments()[0]->getPriority(), 1);
+      escalated_45 = true;
+    }
+  }
+  EXPECT_TRUE(escalated_45);
+  verifyRoutedNet(n_s45,
+                  m3_,
+                  1000,
+                  odb::dbWireType::ROUTED,
+                  bs45->getBBox(),
+                  ps45->getBBox());
+  verifyRoutedNet(n_l45,
+                  m3_,
+                  1000,
+                  odb::dbWireType::ROUTED,
+                  bl45->getBBox(),
+                  pl45->getBBox());
+  verifyDesignRules(rip45_router, {n_s45, n_l45}, m3_, 1000, 1000);
+
+  // 3) Stagnation early-stop: when nothing can route on iteration 1
+  //    (routed_terms == last_itr_routed == empty), router exits immediately
+  //    instead of running all max_iterations=10.
+  odb::dbNet* n_stag = odb::dbNet::create(block_, "n_stagnant");
+  connectNewInst(bump_m3_, "b_stag", {10000, 80000}, n_stag);
+  connectNewInst(pad_m3_, "p_stag", {20000, 10000}, n_stag);  // inside box!
+
+  RDLRouter stag_router(getLogger(),
+                        block_,
+                        m3_,
+                        nullptr,
+                        nullptr,
+                        empty_map,
+                        1000,
+                        1000,
+                        false,
+                        false,
+                        2.0f,
+                        10);
+  getLogger()->redirectStringBegin();
+  EXPECT_LOGGER_ERROR(stag_router.route({n_stag}), "PAD-0007");
+  const std::string stag_log = getLogger()->redirectStringEnd();
+  EXPECT_NE(stag_log.find("End of routing iteration 1"), std::string::npos);
+  EXPECT_EQ(stag_log.find("End of routing iteration 2"), std::string::npos);
+}
+
+TEST_F(RDLRouterTest,
+       TurnPenaltyMinimalBendsViaSWireObstructionAndAsymmetricTracks)
+{
+  // 1) High turn penalty (5.0) on a diagonally offset unobstructed net yields
+  //    a clean single-bend L-route (2 wire boxes), and never more bends than
+  //    zero turn penalty.
+  auto route_with_penalty = [this](float penalty) {
+    auto db = utl::UniquePtrWithDeleter<odb::dbDatabase>(
+        odb::dbDatabase::create(), &odb::dbDatabase::destroy);
+    odb::dbTech* t = tst::makeTech(db.get(), "t_tp", kDbuPerMicron);
+    odb::dbTechLayer* rdl
+        = tst::addRoutingLayer(t, "M3", {.width = 1000, .pitch = 2000});
+    rdl->setSpacing(1000);
+    odb::dbLib* l = tst::makeLib(db.get(), t, "l_tp");
+    odb::dbBlock* blk = tst::makeBlock(db.get(), t, {0, 0, 50000, 50000});
+    odb::dbTrackGrid* tg = odb::dbTrackGrid::create(blk, rdl);
+    tg->addGridPatternX(2000, 23, 2000);
+    tg->addGridPatternY(2000, 23, 2000);
+    odb::dbMaster* bm = tst::makeMaster(l,
+                                        "BM",
+                                        2000,
+                                        2000,
+                                        {{.name = "PAD",
+                                          .io_type = odb::dbIoType::INOUT,
+                                          .layer = rdl,
+                                          .rect = {0, 0, 2000, 2000}}},
+                                        odb::dbMasterType::COVER_BUMP);
+    odb::dbMaster* pm = tst::makeMaster(l,
+                                        "PM",
+                                        2000,
+                                        2000,
+                                        {{.name = "PAD",
+                                          .io_type = odb::dbIoType::INOUT,
+                                          .layer = rdl,
+                                          .rect = {0, 0, 2000, 2000}}},
+                                        odb::dbMasterType::PAD);
+    odb::dbNet* net = odb::dbNet::create(blk, "n_tp");
+    odb::dbInst* bi = odb::dbInst::create(blk, bm, "bi");
+    bi->setOrigin(8000, 8000);
+    bi->setPlacementStatus(odb::dbPlacementStatus::FIRM);
+    bi->findITerm("PAD")->connect(net);
+    odb::dbInst* pi = odb::dbInst::create(blk, pm, "pi");
+    pi->setOrigin(32000, 32000);
+    pi->setPlacementStatus(odb::dbPlacementStatus::FIRM);
+    pi->findITerm("PAD")->connect(net);
+
+    const odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
+    RDLRouter router(getLogger(),
+                     blk,
+                     rdl,
+                     nullptr,
+                     nullptr,
+                     empty_map,
+                     1000,
+                     1000,
+                     false,
+                     false,
+                     penalty,
+                     5);
+    router.route({net});
+    EXPECT_TRUE(router.getFailedRoutes().empty());
+    return countWireBoxes(net, odb::dbSBox::UNDEFINED, false);
+  };
+
+  // High turn penalty (5.0) strictly reduces the number of staircase bends
+  // compared to zero turn penalty on the same diagonal offset.
+  const int high_penalty_boxes = route_with_penalty(5.0f);
+  const int zero_penalty_boxes = route_with_penalty(0.0f);
+  EXPECT_LT(high_penalty_boxes, zero_penalty_boxes);
+
+  // 2) Asymmetric X/Y track grid (X step 2000, Y step 4000) + another net's
+  //    dbSWire containing a VIA23 box (null techLayer in getWires()) + another
+  //    net's fixed pad pin placed directly along the straight path.
+  auto asym_db = utl::UniquePtrWithDeleter<odb::dbDatabase>(
+      odb::dbDatabase::create(), &odb::dbDatabase::destroy);
+  odb::dbTech* at = tst::makeTech(asym_db.get(), "t_asym_r", kDbuPerMicron);
+  const tst::LayerStack astack
+      = tst::makeLayerStack(at, 3, {.width = 1000, .pitch = 2000});
+  for (odb::dbTechLayer* ml : astack.metals) {
+    ml->setSpacing(1000);
+  }
+  odb::dbTechLayer* ardl = astack.metal(3);
+  odb::dbLib* al = tst::makeLib(asym_db.get(), at, "l_asym_r");
+  odb::dbBlock* ablk = tst::makeBlock(asym_db.get(), at, {0, 0, 60000, 60000});
+  odb::dbTrackGrid* atg = odb::dbTrackGrid::create(ablk, ardl);
+  atg->addGridPatternX(2000, 28, 2000);
+  atg->addGridPatternY(4000, 14, 4000);
+
+  odb::dbMaster* abm = tst::makeMaster(al,
+                                       "ABM",
+                                       2000,
+                                       2000,
+                                       {{.name = "PAD",
+                                         .io_type = odb::dbIoType::INOUT,
+                                         .layer = ardl,
+                                         .rect = {0, 0, 2000, 2000}}},
+                                       odb::dbMasterType::COVER_BUMP);
+  odb::dbMaster* apm = tst::makeMaster(al,
+                                       "APM",
+                                       2000,
+                                       2000,
+                                       {{.name = "PAD",
+                                         .io_type = odb::dbIoType::INOUT,
+                                         .layer = ardl,
+                                         .rect = {0, 0, 2000, 2000}}},
+                                       odb::dbMasterType::PAD);
+
+  // Unrelated net with a VIA23 SBox and an M3 wire SBox, plus a blocking pin.
+  odb::dbNet* other = odb::dbNet::create(ablk, "other_via_net");
+  odb::dbSWire* other_sw = odb::dbSWire::create(other, odb::dbWireType::ROUTED);
+  odb::dbSBox::create(
+      other_sw, astack.via(2), 20000, 12000, odb::dbWireShapeType::IOWIRE);
+  odb::dbSBox::create(
+      other_sw, ardl, 20000, 11000, 22000, 13000, odb::dbWireShapeType::IOWIRE);
+  odb::dbInst* blocker = odb::dbInst::create(ablk, apm, "other_pad_pin");
+  blocker->setOrigin(26000, 11000);
+  blocker->setPlacementStatus(odb::dbPlacementStatus::FIRM);
+  blocker->findITerm("PAD")->connect(other);
+
+  odb::dbNet* target_net = odb::dbNet::create(ablk, "target_asym");
+  odb::dbInst* abi = odb::dbInst::create(ablk, abm, "abi");
+  abi->setOrigin(10000, 11000);
+  abi->setPlacementStatus(odb::dbPlacementStatus::FIRM);
+  abi->findITerm("PAD")->connect(target_net);
+  odb::dbInst* api = odb::dbInst::create(ablk, apm, "api");
+  api->setOrigin(40000, 11000);
+  api->setPlacementStatus(odb::dbPlacementStatus::FIRM);
+  api->findITerm("PAD")->connect(target_net);
+
+  const odb::PtrMap<odb::dbITerm, odb::dbITerm*> empty_map;
+  RDLRouter asym_router(getLogger(),
+                        ablk,
+                        ardl,
+                        nullptr,
+                        nullptr,
+                        empty_map,
+                        1000,
+                        1000,
+                        false,
+                        false,
+                        2.0f,
+                        5);
+  asym_router.route({target_net});
+
+  EXPECT_TRUE(asym_router.getFailedRoutes().empty());
+  verifyRoutedNet(target_net,
+                  ardl,
+                  1000,
+                  odb::dbWireType::ROUTED,
+                  abi->getBBox()->getBox(),
+                  api->getBBox()->getBox(),
+                  nullptr,
+                  {},
+                  /*forbidden_obs=*/
+                  {{20000, 11000, 22000, 13000}, {26000, 11000, 28000, 13000}});
+  verifyDesignRules(asym_router, {target_net}, ardl, 1000, 1000);
+  // Every vertex in the base routing graph lies on the asymmetric (2000, 4000)
+  // grid.
+  for (const auto& [v, pt] : asym_router.getVertexMap()) {
+    EXPECT_EQ(pt.x() % 2000, 0);
+    EXPECT_EQ(pt.y() % 4000, 0);
+  }
 }
 
 }  // namespace

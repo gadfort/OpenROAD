@@ -311,6 +311,7 @@ cc_test(
         "//openroad/tst:db_fixture",
         "//openroad/tst:physical_builder",
         "//openroad/utl",
+        "@boost.geometry",
         "@boost.graph",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
