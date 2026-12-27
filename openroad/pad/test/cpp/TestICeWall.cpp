@@ -250,8 +250,8 @@ TEST_F(ICeWallTest, AssignBumpErrorsTerminalMappingAndTopPinSelection)
   odb::dbMTerm* multi_mterm = odb::dbMTerm::create(
       multi_bump, "PAD", odb::dbIoType::INOUT, odb::dbSigType::SIGNAL);
   odb::dbMPin* multi_mpin = odb::dbMPin::create(multi_mterm);
-  odb::dbBox::create(multi_mpin, m3_, 0, 0, 1000, 1000);        // off-center
   odb::dbBox::create(multi_mpin, m3_, 1500, 1500, 2500, 2500);  // center
+  odb::dbBox::create(multi_mpin, m3_, 0, 0, 1000, 1000);        // off-center
   odb::dbBox::create(multi_mpin, via(1), 2000, 2000);           // null layer
   odb::dbBox::create(multi_mpin, m1_, 0, 0, 4000, 4000);        // visited first
   multi_bump->setFrozen();
@@ -481,6 +481,11 @@ TEST_F(ICeWallTest, FakeSiteIORowsDifferentSitesRotationsRingIndexAndRemove)
             odb::dbOrientType::R180);
   EXPECT_EQ(icewall_->findRow("IO_EAST_1")->getOrient(), odb::dbOrientType::MX);
 
+  // ring_index = 0 must append "_0" suffix (ring_index < 0 omits suffix).
+  makeDefaultRing(0);
+  EXPECT_NE(icewall_->findRow("IO_NORTH_0"), nullptr);
+  EXPECT_NE(icewall_->findRow("IO_SOUTH_0"), nullptr);
+
   // Non-IO row is preserved when removeIORows() runs.
   odb::dbSite* core_site
       = makeSite("CORE_SITE", 1000, 2000, odb::dbSiteClass::CORE);
@@ -615,6 +620,21 @@ TEST_F(ICeWallTest, PlacePadGuardsCreationReuseAndMirrorOnAllSiteShapes)
       = makePadMaster("WIDE_PAD", m3_, {0, 0, 1000, 1000}, 10000, 4000);
   icewall_->placePad(wide_pad, "pw_wide", west_wide, 30000, /*mirror=*/true);
   EXPECT_EQ(block_->findInst("pw_wide")->getOrient(), odb::dbOrientType::MX);
+
+  // Mirror on West when site height == width (square 4000x4000) takes the
+  // non-strictly-shorter branch (MY concatenated with row orient R0 -> MY).
+  odb::dbSite* sq_site = makeSite("SQ_SITE", 4000, 4000);
+  odb::dbRow* west_sq = makeRow("IO_WEST_3",
+                                sq_site,
+                                {0, 10000},
+                                odb::dbOrientType::R0,
+                                odb::dbRowDir::VERTICAL,
+                                20,
+                                4000);
+  odb::dbMaster* sq_pad
+      = makePadMaster("SQ_PAD", m3_, {0, 0, 1000, 1000}, 4000, 4000);
+  icewall_->placePad(sq_pad, "pw_sq", west_sq, 50000, /*mirror=*/true);
+  EXPECT_EQ(block_->findInst("pw_sq")->getOrient(), odb::dbOrientType::MY);
 }
 
 TEST_F(ICeWallTest, PlacePadsWidthOverflowStrategiesAndFallbacks)
@@ -690,6 +710,15 @@ TEST_F(ICeWallTest, PlacePadsWidthOverflowStrategiesAndFallbacks)
   icewall_->placePads({}, east, PlacementStrategy::LINEAR);
   icewall_->placePads({}, east, PlacementStrategy::PLACER);
   EXPECT_EQ(block_->getInsts().size(), inst_count_before);
+
+  // Exact-fit boundary: total_width == row_width (2 * 40000 == 80000) succeeds.
+  odb::dbMaster* half_row
+      = makePadMaster("HALF_ROW", m3_, {0, 0, 1000, 1000}, 40000, 10000);
+  odb::dbInst* e0 = odb::dbInst::create(block_, half_row, "e_fit0");
+  odb::dbInst* e1 = odb::dbInst::create(block_, half_row, "e_fit1");
+  icewall_->placePads({e0, e1}, east, PlacementStrategy::UNIFORM);
+  EXPECT_EQ(e0->getBBox()->getBox(), odb::Rect(90000, 10000, 100000, 50000));
+  EXPECT_EQ(e1->getBBox()->getBox(), odb::Rect(90000, 50000, 100000, 90000));
 }
 
 TEST_F(ICeWallTest, PlaceAndRemoveFillerGreedyOverlappingAndErrorPaths)
@@ -994,10 +1023,13 @@ TEST_F(ICeWallTest,
                           .rect = {0, 5000, 4000, 6000}}},
                         odb::dbMasterType::PAD);
 
+  // Place in non-adjacent creation order (a0 at 10000, far at 40000, a1 at
+  // 14000, a2 at 18000) so non-consecutive index pairs (i=0, j=2) must be
+  // checked during abutment discovery.
   icewall_->placePad(abut_pad, "a0", south, 10000, false);
+  icewall_->placePad(abut_pad, "far", south, 40000, false);
   icewall_->placePad(abut_pad, "a1", south, 14000, false);
   icewall_->placePad(abut_pad, "a2", south, 18000, false);
-  icewall_->placePad(abut_pad, "far", south, 40000, false);
 
   odb::dbInst* a0 = block_->findInst("a0");
   odb::dbInst* a1 = block_->findInst("a1");
@@ -1008,14 +1040,26 @@ TEST_F(ICeWallTest,
   EXPECT_TRUE(ICeWall::getTouchingIterms(a0, far).empty());
   EXPECT_EQ(ICeWall::getTouchingIterms(a0, a1).size(), 2);
 
-  // Connect VDD on a2 (right end of chain, with a BTerm so it has >= 2
-  // connections) and attach floating 1-pin nets to both a0/VDD and a1/VDD so
-  // both net0 and net1 single-pin cleanup and reverse propagation (net0==null,
-  // net1!=null) are exercised.
+  // Connect VDD on a2 (plus far/VDD and a BTerm so it has 2 ITerms + 1 BTerm =
+  // 3 connections; mutating + to - would yield 2 - 1 = 1 and destroy it!) and
+  // attach floating 1-pin nets to both a0/VDD and a1/VDD so both net0 and net1
+  // single-pin cleanup and reverse propagation are exercised.
   odb::dbNet* vdd = odb::dbNet::create(block_, "VDD");
   vdd->setSigType(odb::dbSigType::POWER);
   odb::dbBTerm::create(vdd, "VDD");
   a2->findITerm("VDD")->connect(vdd);
+  far->findITerm("VDD")->connect(vdd);
+
+  // Also test 2 ITerms + 1 BTerm on the left (net0) side of a separate pair.
+  icewall_->placePad(abut_pad, "k0", south, 48000, false);
+  icewall_->placePad(abut_pad, "k1", south, 52000, false);
+  odb::dbNet* vss = odb::dbNet::create(block_, "VSS");
+  vss->setSigType(odb::dbSigType::GROUND);
+  odb::dbBTerm::create(vss, "VSS");
+  block_->findInst("k0")->findITerm("VDD")->connect(vss);
+  placeInst(pad_master_, "vss_anchor", {80000, 80000})
+      ->findITerm("PAD")
+      ->connect(vss);
 
   odb::dbNet* single_pin0 = odb::dbNet::create(block_, "floating_single0");
   a0->findITerm("VDD")->connect(single_pin0);
@@ -1031,6 +1075,8 @@ TEST_F(ICeWallTest,
   EXPECT_EQ(a1->findITerm("VDD")->getNet(), vdd);
   EXPECT_EQ(a2->findITerm("VDD")->getNet(), vdd);
   EXPECT_TRUE(vdd->isSpecial());
+  EXPECT_EQ(block_->findInst("k0")->findITerm("VDD")->getNet(), vss);
+  EXPECT_EQ(block_->findInst("k1")->findITerm("VDD")->getNet(), vss);
 
   odb::dbNet* ring_net = a0->findITerm("RING")->getNet();
   ASSERT_NE(ring_net, nullptr);
@@ -1109,6 +1155,12 @@ TEST_F(ICeWallTest, NonZeroDieOriginAsymmetricOffsetsAndNonZeroMasterOrigin)
   // xMax = 90000 - 4000 = 86000, yMax = 95000 - 3000 = 92000.
   EXPECT_EQ(wall.findRow("IO_CORNER_SOUTH_WEST")->getBBox(),
             odb::Rect(-8000, -4000, 2000, 6000));
+  EXPECT_EQ(wall.findRow("IO_CORNER_NORTH_WEST")->getBBox(),
+            odb::Rect(-8000, 82000, 2000, 92000));
+  EXPECT_EQ(wall.findRow("IO_CORNER_NORTH_EAST")->getBBox(),
+            odb::Rect(76000, 82000, 86000, 92000));
+  EXPECT_EQ(wall.findRow("IO_CORNER_SOUTH_EAST")->getBBox(),
+            odb::Rect(76000, -4000, 86000, 6000));
   EXPECT_EQ(wall.findRow("IO_SOUTH")->getBBox(),
             odb::Rect(2000, -4000, 76000, 6000));
   EXPECT_EQ(wall.findRow("IO_NORTH")->getBBox(),
