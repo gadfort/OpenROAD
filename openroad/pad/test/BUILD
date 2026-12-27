@@ -266,7 +266,6 @@ cc_test(
         "//openroad/pad",
         "//openroad/tst:db_fixture",
         "//openroad/tst:physical_builder",
-        "//openroad/utl",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],

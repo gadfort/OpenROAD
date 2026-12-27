@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026, The OpenROAD Authors
 
+// Unit tests for ICeWall: bump arrays, bump assignment and BTerm creation,
+// IO sites and rings, corner/pad/filler/bondpad/terminal placement, abutment
+// connectivity, non-zero die/master origins, and RDL routing entry points.
+
 #include <algorithm>
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <utility>
@@ -16,7 +21,6 @@
 #include "pad/ICeWall.h"
 #include "tst/logger_checks.h"
 #include "tst/physical_builder.h"
-#include "utl/Logger.h"
 
 namespace pad {
 namespace {
@@ -146,6 +150,7 @@ TEST_F(ICeWallTest, BumpArrayMakeRemoveSingleAndRemoveArrayAndTypeErrors)
     for (int yn = 0; yn < 2; ++yn) {
       const std::string name
           = "B_" + std::to_string(xn) + "_" + std::to_string(yn);
+      SCOPED_TRACE(name);
       odb::dbInst* inst = block_->findInst(name.c_str());
       ASSERT_NE(inst, nullptr) << "Missing bump " << name;
       const int exp_x = 5000 + xn * 4000;
@@ -356,14 +361,20 @@ TEST_F(ICeWallTest, MakeBTermPinsFromBumpsHappyPathAndAllSkipWarnings)
                         "BUMP_2ITERM",
                         2000,
                         2000,
-                        {{.name = "P0",
-                          .io_type = odb::dbIoType::INOUT,
-                          .layer = m3_,
-                          .rect = {0, 0, 2000, 2000}},
-                         {.name = "P1",
-                          .io_type = odb::dbIoType::INOUT,
-                          .layer = m3_,
-                          .rect = {0, 0, 2000, 2000}}},
+                        {
+                            {
+                                .name = "P0",
+                                .io_type = odb::dbIoType::INOUT,
+                                .layer = m3_,
+                                .rect = {0, 0, 2000, 2000},
+                            },
+                            {
+                                .name = "P1",
+                                .io_type = odb::dbIoType::INOUT,
+                                .layer = m3_,
+                                .rect = {0, 0, 2000, 2000},
+                            },
+                        },
                         odb::dbMasterType::COVER_BUMP);
   odb::dbNet* n_2it = odb::dbNet::create(block_, "n_2it");
   odb::dbBTerm* bt_2it = odb::dbBTerm::create(n_2it, "bt_2it");
@@ -371,9 +382,8 @@ TEST_F(ICeWallTest, MakeBTermPinsFromBumpsHappyPathAndAllSkipWarnings)
   b_2it->findITerm("P0")->connect(n_2it);
   b_2it->findITerm("P1")->connect(n_2it);
 
-  getLogger()->redirectStringBegin();
-  icewall_->makeBTermPinsFromBumps(block_);
-  const std::string log = getLogger()->redirectStringEnd();
+  const std::string log
+      = captureLog([&] { icewall_->makeBTermPinsFromBumps(block_); });
 
   ASSERT_EQ(bt_ok->getBPins().size(), 1);
   EXPECT_EQ(bt_ok->getBPins().begin()->getBBox(),
@@ -518,9 +528,8 @@ TEST_F(ICeWallTest, PlaceCornerCreatesReusesAndSkipsOverlaps)
   odb::dbInst* pre_se = odb::dbInst::create(
       block_, corner_master_, "IO_CORNER_SOUTH_EAST_INST");
 
-  getLogger()->redirectStringBegin();
-  icewall_->placeCorner(corner_master_, -1);
-  const std::string log = getLogger()->redirectStringEnd();
+  const std::string log
+      = captureLog([&] { icewall_->placeCorner(corner_master_, -1); });
 
   odb::dbInst* nw = block_->findInst("IO_CORNER_NORTH_WEST_INST");
   odb::dbInst* ne = block_->findInst("IO_CORNER_NORTH_EAST_INST");
@@ -666,9 +675,9 @@ TEST_F(ICeWallTest, PlacePadsWidthOverflowStrategiesAndFallbacks)
       ->findITerm("PAD")
       ->connect(vdd);
 
-  getLogger()->redirectStringBegin();
-  icewall_->placePads({p0, p1}, south, PlacementStrategy::BUMP_ALIGNED);
-  const std::string warn_log = getLogger()->redirectStringEnd();
+  const std::string warn_log = captureLog([&] {
+    icewall_->placePads({p0, p1}, south, PlacementStrategy::BUMP_ALIGNED);
+  });
   EXPECT_NE(warn_log.find("PAD-0009"), std::string::npos);
   EXPECT_EQ(p0->getPlacementStatus(), odb::dbPlacementStatus::FIRM);
   EXPECT_EQ(p1->getPlacementStatus(), odb::dbPlacementStatus::FIRM);
@@ -746,7 +755,7 @@ TEST_F(ICeWallTest, PlaceAndRemoveFillerGreedyOverlappingAndErrorPaths)
     const std::string prefix = "IO_FILL_" + row->getName() + "_";
     int count = 0;
     for (odb::dbInst* inst : block_->getInsts()) {
-      if (inst->getName().rfind(prefix, 0) == 0) {
+      if (inst->getName().starts_with(prefix)) {
         count++;
       }
     }
@@ -767,7 +776,7 @@ TEST_F(ICeWallTest, PlaceAndRemoveFillerGreedyOverlappingAndErrorPaths)
       if (!row_box.overlaps(box)) {
         continue;
       }
-      if (inst->getName().rfind(prefix, 0) == 0) {
+      if (inst->getName().starts_with(prefix)) {
         filler_count++;
         EXPECT_EQ(inst->getOrient(), row->getOrient());
       }
@@ -850,10 +859,14 @@ TEST_F(ICeWallTest, PlaceBondPadsErrorsTransformAndConnection)
                         "BOND_CUT_ONLY",
                         2000,
                         2000,
-                        {{.name = "BP",
-                          .io_type = odb::dbIoType::INOUT,
-                          .layer = stack_.cut(1),
-                          .rect = {0, 0, 1000, 1000}}},
+                        {
+                            {
+                                .name = "BP",
+                                .io_type = odb::dbIoType::INOUT,
+                                .layer = stack_.cut(1),
+                                .rect = {0, 0, 1000, 1000},
+                            },
+                        },
                         odb::dbMasterType::COVER);
   EXPECT_LOGGER_ERROR(icewall_->placeBondPads(no_route_bond, {}), "PAD-0032");
 
@@ -904,15 +917,20 @@ TEST_F(ICeWallTest, PlaceBondPadsErrorsTransformAndConnection)
 
 TEST_F(ICeWallTest, PlaceTerminalsFiltersNonTopLayerErrorAndAllowFlag)
 {
-  odb::dbMaster* core_cell = tst::makeMaster(lib_,
-                                             "CORE_BUF",
-                                             2000,
-                                             2000,
-                                             {{.name = "A",
-                                               .io_type = odb::dbIoType::INPUT,
-                                               .layer = m3_,
-                                               .rect = {0, 0, 1000, 1000}}},
-                                             odb::dbMasterType::CORE);
+  odb::dbMaster* core_cell
+      = tst::makeMaster(lib_,
+                        "CORE_BUF",
+                        2000,
+                        2000,
+                        {
+                            {
+                                .name = "A",
+                                .io_type = odb::dbIoType::INPUT,
+                                .layer = m3_,
+                                .rect = {0, 0, 1000, 1000},
+                            },
+                        },
+                        odb::dbMasterType::CORE);
   odb::dbMaster* m2_pad
       = makePadMaster("PAD_M2", m2_, {0, 0, 2000, 2000}, 4000, 10000);
   odb::dbMaster* nogeom_pad = tst::makeMaster(
@@ -943,12 +961,15 @@ TEST_F(ICeWallTest, PlaceTerminalsFiltersNonTopLayerErrorAndAllowFlag)
   i_ng->findITerm("PAD")->connect(n_ng);
 
   // Skips nullptr, core, unfixed, unconnected; creates BTerm on M3 for i_m3.
-  icewall_->placeTerminals({nullptr,
-                            i_core->findITerm("A"),
-                            i_unfix->findITerm("PAD"),
-                            i_unconn->findITerm("PAD"),
-                            i_m3->findITerm("PAD")},
-                           /*allow_non_top_layer=*/false);
+  icewall_->placeTerminals(
+      {
+          nullptr,
+          i_core->findITerm("A"),
+          i_unfix->findITerm("PAD"),
+          i_unconn->findITerm("PAD"),
+          i_m3->findITerm("PAD"),
+      },
+      /*allow_non_top_layer=*/false);
   EXPECT_EQ(block_->findBTerm("n_core"), nullptr);
   EXPECT_EQ(block_->findBTerm("n_unfix"), nullptr);
   ASSERT_NE(block_->findBTerm("n_m3"), nullptr);
@@ -1012,15 +1033,21 @@ TEST_F(ICeWallTest,
                         "ABUT_PAD",
                         4000,
                         10000,
-                        {{.name = "VDD",
-                          .io_type = odb::dbIoType::INOUT,
-                          .layer = m2_,
-                          .rect = {0, 2000, 4000, 3000},
-                          .sig_type = odb::dbSigType::POWER},
-                         {.name = "RING",
-                          .io_type = odb::dbIoType::INOUT,
-                          .layer = m1_,
-                          .rect = {0, 5000, 4000, 6000}}},
+                        {
+                            {
+                                .name = "VDD",
+                                .io_type = odb::dbIoType::INOUT,
+                                .layer = m2_,
+                                .rect = {0, 2000, 4000, 3000},
+                                .sig_type = odb::dbSigType::POWER,
+                            },
+                            {
+                                .name = "RING",
+                                .io_type = odb::dbIoType::INOUT,
+                                .layer = m1_,
+                                .rect = {0, 5000, 4000, 6000},
+                            },
+                        },
                         odb::dbMasterType::PAD);
 
   // Place in non-adjacent creation order (a0 at 10000, far at 40000, a1 at
@@ -1050,7 +1077,8 @@ TEST_F(ICeWallTest,
   a2->findITerm("VDD")->connect(vdd);
   far->findITerm("VDD")->connect(vdd);
 
-  // Also test 2 ITerms + 1 BTerm on the left (net0) side of a separate pair.
+  // Also test 2 ITerms + 1 BTerm on BOTH sides (net0 and net1) of separate
+  // abutting pairs so both net0 and net1 connection-count checks are verified.
   icewall_->placePad(abut_pad, "k0", south, 48000, false);
   icewall_->placePad(abut_pad, "k1", south, 52000, false);
   odb::dbNet* vss = odb::dbNet::create(block_, "VSS");
@@ -1060,6 +1088,16 @@ TEST_F(ICeWallTest,
   placeInst(pad_master_, "vss_anchor", {80000, 80000})
       ->findITerm("PAD")
       ->connect(vss);
+
+  icewall_->placePad(abut_pad, "k2", south, 72000, false);
+  icewall_->placePad(abut_pad, "k3", south, 76000, false);
+  odb::dbNet* vss2 = odb::dbNet::create(block_, "VSS2");
+  vss2->setSigType(odb::dbSigType::GROUND);
+  odb::dbBTerm::create(vss2, "VSS2");
+  block_->findInst("k3")->findITerm("VDD")->connect(vss2);
+  placeInst(pad_master_, "vss2_anchor", {86000, 80000})
+      ->findITerm("PAD")
+      ->connect(vss2);
 
   odb::dbNet* single_pin0 = odb::dbNet::create(block_, "floating_single0");
   a0->findITerm("VDD")->connect(single_pin0);
@@ -1077,6 +1115,8 @@ TEST_F(ICeWallTest,
   EXPECT_TRUE(vdd->isSpecial());
   EXPECT_EQ(block_->findInst("k0")->findITerm("VDD")->getNet(), vss);
   EXPECT_EQ(block_->findInst("k1")->findITerm("VDD")->getNet(), vss);
+  EXPECT_EQ(block_->findInst("k2")->findITerm("VDD")->getNet(), vss2);
+  EXPECT_EQ(block_->findInst("k3")->findITerm("VDD")->getNet(), vss2);
 
   odb::dbNet* ring_net = a0->findITerm("RING")->getNet();
   ASSERT_NE(ring_net, nullptr);
@@ -1204,10 +1244,14 @@ TEST_F(ICeWallTest, MasterTypeSubtypesCoverCrossRejectionMultiPortAndSigTypes)
                         "PLAIN_COVER",
                         2000,
                         2000,
-                        {{.name = "BP",
-                          .io_type = odb::dbIoType::INOUT,
-                          .layer = m3_,
-                          .rect = {0, 0, 2000, 2000}}},
+                        {
+                            {
+                                .name = "BP",
+                                .io_type = odb::dbIoType::INOUT,
+                                .layer = m3_,
+                                .rect = {0, 0, 2000, 2000},
+                            },
+                        },
                         odb::dbMasterType::COVER);
   EXPECT_LOGGER_ERROR(
       icewall_->makeBumpArray(plain_cover, {0, 0}, 1, 1, 1000, 1000),
@@ -1255,6 +1299,7 @@ TEST_F(ICeWallTest, MasterTypeSubtypesCoverCrossRejectionMultiPortAndSigTypes)
   icewall_->placeTerminals(term_list, /*allow_non_top_layer=*/false);
   int exp_x = 10000;
   for (const auto& [mname, mtype] : pad_subtypes) {
+    SCOPED_TRACE(mname);
     odb::dbBTerm* bt = block_->findBTerm((std::string("n_") + mname).c_str());
     ASSERT_NE(bt, nullptr) << "Expected BTerm for " << mname;
     ASSERT_EQ(bt->getBPins().size(), 1);
