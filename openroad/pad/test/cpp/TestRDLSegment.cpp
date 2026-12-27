@@ -533,15 +533,20 @@ TEST_F(RDLSegmentTest, GeometryHelpersPointAndEdgeObstructions90And45)
     EXPECT_EQ(right_obs.getPoints().front(), right_obs.getPoints().back());
     EXPECT_EQ(right_obs.getEnclosingRect(), odb::Rect(-500, -500, 2500, 2500));
 
-    // Affirmative: endpoints, midpoint, and exact diagonal-band boundary
-    // (Minkowski sum with [-dist, +dist] square gives |y - x| <= 2 * dist).
+    // Affirmative: endpoints, midpoint, and exact diagonal-band boundaries on
+    // both upper-left (y - x = 2 * dist) and lower-right (x - y = 2 * dist).
     EXPECT_TRUE(boost::geometry::covered_by(odb::Point(0, 0), right_obs));
     EXPECT_TRUE(boost::geometry::covered_by(odb::Point(1000, 1000), right_obs));
     EXPECT_TRUE(boost::geometry::covered_by(odb::Point(2000, 2000), right_obs));
     EXPECT_TRUE(boost::geometry::covered_by(odb::Point(1000, 2000), right_obs));
-    // Negative: 1 DBU outside diagonal band and chamfered corners inside bbox.
+    EXPECT_TRUE(boost::geometry::covered_by(odb::Point(1500, 500), right_obs));
+    EXPECT_TRUE(boost::geometry::covered_by(odb::Point(2000, 1000), right_obs));
+    // Negative: 1 DBU outside both diagonal bands and chamfered corners.
     EXPECT_FALSE(
         boost::geometry::covered_by(odb::Point(1000, 2001), right_obs));
+    EXPECT_FALSE(boost::geometry::covered_by(odb::Point(1501, 500), right_obs));
+    EXPECT_FALSE(
+        boost::geometry::covered_by(odb::Point(2001, 1000), right_obs));
     EXPECT_FALSE(
         boost::geometry::covered_by(odb::Point(-400, 2400), right_obs));
     EXPECT_FALSE(
