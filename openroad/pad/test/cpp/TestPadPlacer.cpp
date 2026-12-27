@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026, The OpenROAD Authors
 
+// Unit tests for PadPlacer hierarchy: SingleInstPadPlacer,
+// CheckerOnlyPadPlacer, UniformPadPlacer, BumpAlignedPadPlacer, and
+// PlacerPadPlacer (row geometry, site snapping, OVERLAP outlines, blockage
+// shifting, bump alignment/flipping, PAVA pooling, spreading, and tunneling).
+
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,6 +26,21 @@
 
 namespace pad {
 namespace {
+
+// Minimal concrete PadPlacer subclass exposing protected helpers for direct
+// unit testing (mirroring pdn's TestGrid / TestableRing pattern).
+class TestablePadPlacer : public PadPlacer
+{
+ public:
+  using PadPlacer::checkInstancePlacement;
+  using PadPlacer::convertRowIndexToPos;
+  using PadPlacer::getInstanceObstructions;
+  using PadPlacer::getInstanceOutline;
+  using PadPlacer::PadPlacer;
+  using PadPlacer::snapToRowSite;
+
+  void place() override {}
+};
 
 class PadPlacerTest : public PadTestFixture
 {
@@ -357,13 +380,15 @@ TEST_F(PadPlacerTest, CheckerOnlyOverlapOutlinePolygonsAllFourCombinations)
 
   // Unplace candidates before constructing CheckerOnlyPadPlacer so they aren't
   // populated as fixed obstructions themselves.
-  for (odb::dbInst* c : {cand_in_notch,
-                         cand_hit_l,
-                         cand_interlock,
-                         cand_both_hit,
-                         cand_inst_poly_clear,
-                         cand_inst_poly_hit,
-                         cand_disjoint_hit}) {
+  for (odb::dbInst* c : {
+           cand_in_notch,
+           cand_hit_l,
+           cand_interlock,
+           cand_both_hit,
+           cand_inst_poly_clear,
+           cand_inst_poly_hit,
+           cand_disjoint_hit,
+       }) {
     c->setPlacementStatus(odb::dbPlacementStatus::PLACED);
   }
 
@@ -458,14 +483,20 @@ TEST_F(PadPlacerTest, BumpAlignedGroupingMultiBumpSlackUnbumpedAndPadFlip)
                         "PAD_2PIN",
                         4000,
                         10000,
-                        {{.name = "P_LEFT",
-                          .io_type = odb::dbIoType::INOUT,
-                          .layer = m3_,
-                          .rect = {200, 4000, 800, 6000}},
-                         {.name = "P_RIGHT",
-                          .io_type = odb::dbIoType::INOUT,
-                          .layer = m3_,
-                          .rect = {3200, 4000, 3800, 6000}}},
+                        {
+                            {
+                                .name = "P_LEFT",
+                                .io_type = odb::dbIoType::INOUT,
+                                .layer = m3_,
+                                .rect = {200, 4000, 800, 6000},
+                            },
+                            {
+                                .name = "P_RIGHT",
+                                .io_type = odb::dbIoType::INOUT,
+                                .layer = m3_,
+                                .rect = {3200, 4000, 3800, 6000},
+                            },
+                        },
                         odb::dbMasterType::PAD_INOUT);
 
   auto [n_grp0, n_grp1, n_multi, n_flip_a, n_flip_b, n_keep_a, n_keep_b]
@@ -731,7 +762,13 @@ TEST_F(PadPlacerTest, PlacerPadPlacerBlockageNearEndsAndTunnelingUpAndDown)
   std::vector<odb::dbInst*> insts;
   odb::PtrMap<odb::dbInst, odb::PtrSet<odb::dbITerm>> conns;
   const std::vector<std::pair<const char*, odb::dbITerm*>> spec = {
-      {"pa", ba}, {"pb", bb}, {"pc", bc}, {"pd", bd}, {"pe", be}, {"pf", bf}};
+      {"pa", ba},
+      {"pb", bb},
+      {"pc", bc},
+      {"pd", bd},
+      {"pe", be},
+      {"pf", bf},
+  };
   for (const auto& [name, bump] : spec) {
     odb::dbInst* inst = createUnplacedPad(pad_master_, name);
     insts.push_back(inst);
@@ -1386,21 +1423,18 @@ TEST_F(PadPlacerTest,
 {
   // 1) getInstanceObstructions bloating by M3 spacing (1000 DBU):
   //    A different-net cover bump at [20000, 4000]-[22000, 6000] must reject
-  //    non-overlapping pad pins and master OBS within 500 DBU (< 1000 spacing),
-  //    while accepting 2000 DBU (> 1000 spacing).
+  //    non-overlapping pad pins and master OBS at a strict 500 DBU gap
+  //    ([19000, 19500], inside the +1000 spacing bloat), while accepting a
+  //    2500 DBU gap ([17000, 17500]).
   auto [n_sp_a, n_sp_b] = makeNets(block_, "n_sp_a", "n_sp_b");
   placeBumpOnNet("b_sp_a", {20000, 4000}, n_sp_a);
   odb::dbMaster* edge_pin_pad
-      = makePadMaster("EDGE_PIN", m3_, {3500, 4000, 4000, 6000}, 4000, 10000);
+      = makePadMaster("EDGE_PIN", m3_, {3000, 4000, 3500, 6000}, 4000, 10000);
   odb::dbMaster* edge_obs_pad = makeMasterWithOverlap(
-      "EDGE_OBS", 4000, 10000, {}, {{3500, 4000, 4000, 6000}});
+      "EDGE_OBS", 4000, 10000, {}, {{3000, 4000, 3500, 6000}});
 
   SingleInstPadPlacer sp_placer(
       getLogger(), block_, odb::Direction2D::South, row_south_);
-  // At x=15000, pin is [18500, 19000] -> gap 1000 (<= spacing bloat -> hit),
-  // wait: bloat adds +1000 to [20000, 22000] => [19000, 23000], so x=16000
-  // puts pin at [19500, 20000] (gap 0, non-overlapping -> strictly inside
-  // bloated box!). At x=14000, pin is [17500, 18000] (gap 2000 -> clear!).
   odb::dbInst* p_pin_near = createUnplacedPad(edge_pin_pad, "p_pin_near");
   p_pin_near->findITerm("PAD")->connect(n_sp_b);
   EXPECT_LOGGER_ERROR(
@@ -1417,6 +1451,22 @@ TEST_F(PadPlacerTest,
   p_pin_far->findITerm("PAD")->connect(n_sp_b);
   sp_placer.place(p_pin_far, 14000, odb::dbOrientType::R0, false);
   EXPECT_EQ(p_pin_far->getPlacementStatus(), odb::dbPlacementStatus::FIRM);
+
+  // Direct protected-helper checks via TestablePadPlacer: verify unbloated vs
+  // bloated getInstanceObstructions rects and convertRowIndexToPos round-trip.
+  TestablePadPlacer probe_placer(
+      getLogger(), block_, {}, odb::Direction2D::South, row_south_);
+  EXPECT_EQ(
+      probe_placer.convertRowIndexToPos(probe_placer.snapToRowSite(25000)),
+      25000);
+  const auto unbloated = probe_placer.getInstanceObstructions(p_pin_far, false);
+  const auto bloated = probe_placer.getInstanceObstructions(p_pin_far, true);
+  ASSERT_TRUE(unbloated.contains(m3_));
+  ASSERT_TRUE(bloated.contains(m3_));
+  EXPECT_EQ(std::get<0>(*unbloated.at(m3_).begin()),
+            odb::Rect(17000, 4000, 17500, 6000));
+  EXPECT_EQ(std::get<0>(*bloated.at(m3_).begin()),
+            odb::Rect(16000, 3000, 18500, 7000));
 
   // 2) BumpAlignedPadPlacer::computePadBumpDistance center offset
   //    (center_pos + inst_width / 2) on both horizontal (North) and vertical
@@ -1529,24 +1579,34 @@ TEST_F(PadPlacerTest,
                                         odb::dbRowDir::HORIZONTAL,
                                         80,
                                         1000);
-  odb::dbMaster* ipad = tst::makeMaster(ilib,
-                                        "IPAD",
-                                        4000,
-                                        10000,
-                                        {{.name = "PAD",
-                                          .io_type = odb::dbIoType::INOUT,
-                                          .layer = im3,
-                                          .rect = {1000, 4000, 3000, 6000}}},
-                                        odb::dbMasterType::PAD_INOUT);
-  odb::dbMaster* ibump = tst::makeMaster(ilib,
-                                         "IBUMP",
-                                         2000,
-                                         2000,
-                                         {{.name = "PAD",
-                                           .io_type = odb::dbIoType::INOUT,
-                                           .layer = im3,
-                                           .rect = {0, 0, 2000, 2000}}},
-                                         odb::dbMasterType::COVER_BUMP);
+  odb::dbMaster* ipad
+      = tst::makeMaster(ilib,
+                        "IPAD",
+                        4000,
+                        10000,
+                        {
+                            {
+                                .name = "PAD",
+                                .io_type = odb::dbIoType::INOUT,
+                                .layer = im3,
+                                .rect = {1000, 4000, 3000, 6000},
+                            },
+                        },
+                        odb::dbMasterType::PAD_INOUT);
+  odb::dbMaster* ibump
+      = tst::makeMaster(ilib,
+                        "IBUMP",
+                        2000,
+                        2000,
+                        {
+                            {
+                                .name = "PAD",
+                                .io_type = odb::dbIoType::INOUT,
+                                .layer = im3,
+                                .rect = {0, 0, 2000, 2000},
+                            },
+                        },
+                        odb::dbMasterType::COVER_BUMP);
 
   odb::dbBlockage::create(iblk, 14000, 0, 20000, 10000);
   odb::dbBlockage::create(iblk, 42000, 0, 50000, 10000);
