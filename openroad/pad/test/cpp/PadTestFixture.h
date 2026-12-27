@@ -3,11 +3,15 @@
 
 #pragma once
 
+#include <functional>
+#include <string>
+
 #include "odb/db.h"
 #include "odb/dbTypes.h"
 #include "odb/geom.h"
 #include "tst/db_fixture.h"
 #include "tst/physical_builder.h"
+#include "utl/Logger.h"
 
 namespace pad {
 
@@ -95,10 +99,14 @@ class PadTestFixture : public tst::DbFixture
                            name,
                            width,
                            height,
-                           {{.name = pin_name,
-                             .io_type = odb::dbIoType::INOUT,
-                             .layer = pin_layer,
-                             .rect = pin_rect}},
+                           {
+                               {
+                                   .name = pin_name,
+                                   .io_type = odb::dbIoType::INOUT,
+                                   .layer = pin_layer,
+                                   .rect = pin_rect,
+                               },
+                           },
                            odb::dbMasterType::COVER_BUMP);
   }
 
@@ -115,11 +123,35 @@ class PadTestFixture : public tst::DbFixture
                            name,
                            width,
                            height,
-                           {{.name = pin_name,
-                             .io_type = odb::dbIoType::INOUT,
-                             .layer = pin_layer,
-                             .rect = pin_rect}},
+                           {
+                               {
+                                   .name = pin_name,
+                                   .io_type = odb::dbIoType::INOUT,
+                                   .layer = pin_layer,
+                                   .rect = pin_rect,
+                               },
+                           },
                            type);
+  }
+
+  std::string captureLog(const std::function<void()>& fn)
+  {
+    struct RedirectGuard
+    {
+      utl::Logger* logger;
+      bool active{true};
+      ~RedirectGuard()
+      {
+        if (active) {
+          logger->redirectStringEnd();
+        }
+      }
+    };
+    getLogger()->redirectStringBegin();
+    RedirectGuard guard{.logger = getLogger()};
+    fn();
+    guard.active = false;
+    return getLogger()->redirectStringEnd();
   }
 
   odb::dbInst* placeInst(odb::dbMaster* master,

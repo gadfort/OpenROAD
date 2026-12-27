@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026, The OpenROAD Authors
 
+// Unit tests for RDLSegment: destination filtering/sorting, iterator lifecycle,
+// priority comparison, route commit/reset and access-edge forwarding, overlap/
+// stub preprocessing, 90-deg and 45-deg geometry/intersection checks, and
+// route-pair reporting.
+
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "PadTestFixture.h"
@@ -14,7 +20,8 @@
 #include "odb/db.h"
 #include "odb/dbTypes.h"
 #include "odb/geom.h"
-#include "odb/geom_boost.h"
+#include "odb/geom_boost.h"  // IWYU pragma: keep (boost::geometry traits)
+#include "tst/physical_builder.h"
 
 namespace pad {
 namespace {
@@ -44,6 +51,18 @@ class RDLSegmentTest : public PadTestFixture
     return iterm;
   }
 
+  RouteTarget makeTarget(odb::dbITerm* iterm) const
+  {
+    const odb::Rect bbox = iterm->getBBox();
+    return RouteTarget{
+        .center = bbox.center(),
+        .shape = bbox,
+        .terminal = iterm,
+        .layer = m3_,
+        .grid_access = {},
+    };
+  }
+
   odb::dbTechLayer* m3_{nullptr};
   odb::dbTechLayer* m2_{nullptr};
   odb::dbMaster* bump_master_{nullptr};
@@ -58,14 +77,20 @@ TEST_F(RDLSegmentTest, FiltersSameInstanceAndSortsNonCoverThenDistanceThenId)
                         "BUMP_2PIN",
                         2000,
                         2000,
-                        {{.name = "P0",
-                          .io_type = odb::dbIoType::INOUT,
-                          .layer = m3_,
-                          .rect = {0, 0, 1000, 1000}},
-                         {.name = "P1",
-                          .io_type = odb::dbIoType::INOUT,
-                          .layer = m3_,
-                          .rect = {1000, 0, 2000, 1000}}},
+                        {
+                            {
+                                .name = "P0",
+                                .io_type = odb::dbIoType::INOUT,
+                                .layer = m3_,
+                                .rect = {0, 0, 1000, 1000},
+                            },
+                            {
+                                .name = "P1",
+                                .io_type = odb::dbIoType::INOUT,
+                                .layer = m3_,
+                                .rect = {1000, 0, 2000, 1000},
+                            },
+                        },
                         odb::dbMasterType::COVER_BUMP);
 
   odb::dbInst* src_inst = placeInst(two_pin_bump, "src_bump", {10000, 10000});
@@ -182,17 +207,14 @@ TEST_F(RDLSegmentTest, DestinationIterationSkipsAlreadyRoutedTargets)
   RDLSegment other_seg(&rdl_net, bump1, {pad0});
   const std::unordered_map<GridGraphVertex, odb::Point> vmap
       = {{0, {3000, 1000}}, {1, {6000, 1000}}};
-  const RouteTarget src_target{
-      {3000, 1000}, {2000, 0, 4000, 2000}, bump1, m3_, {}};
-  const RouteTarget dst_target{
-      {6000, 1000}, {5000, 0, 7000, 2000}, pad0, m3_, {}};
+  const RouteTarget src_target = makeTarget(bump1);
+  const RouteTarget dst_target = makeTarget(pad0);
   other_seg.setRoute(vmap, {0, 1}, {}, &src_target, &dst_target, {}, {});
 
   // Connect src -> bump1 on a third segment so src is already routed to bump1.
   RDLSegment link_seg(&rdl_net, src, {bump1});
-  const RouteTarget link_src{{1000, 1000}, {0, 0, 2000, 2000}, src, m3_, {}};
-  const RouteTarget link_dst{
-      {3000, 1000}, {2000, 0, 4000, 2000}, bump1, m3_, {}};
+  const RouteTarget link_src = makeTarget(src);
+  const RouteTarget link_dst = makeTarget(bump1);
   link_seg.setRoute(vmap, {0, 1}, {}, &link_src, &link_dst, {}, {});
 
   // Before first call: hasNextTerminal is true and peakNextTerminal points to
@@ -230,10 +252,8 @@ TEST_F(RDLSegmentTest, GetNextDestinationReturnsNullWhenAllRemainingSkipped)
   RDLSegment other(&rdl_net, helper_bump, {pad0});
   const std::unordered_map<GridGraphVertex, odb::Point> vmap
       = {{0, {11000, 1000}}, {1, {6000, 1000}}};
-  const RouteTarget src_target{
-      {11000, 1000}, {10000, 0, 12000, 2000}, helper_bump, m3_, {}};
-  const RouteTarget dst_target{
-      {6000, 1000}, {5000, 0, 7000, 2000}, pad0, m3_, {}};
+  const RouteTarget src_target = makeTarget(helper_bump);
+  const RouteTarget dst_target = makeTarget(pad0);
   other.setRoute(vmap, {0, 1}, {}, &src_target, &dst_target, {}, {});
 
   ASSERT_TRUE(seg.hasNextTerminal());
@@ -311,24 +331,29 @@ TEST_F(RDLSegmentTest, SetRouteAndResetRouteUpdateBBoxAndForwardAccessEdges)
       {3, {11000, -2000}},  // 45-deg diagonal below terminals
       {4, {11000, 1000}},   // 90-deg vertical into dst0
   };
-  const RouteTarget src_target{{1000, 1000}, {0, 0, 2000, 2000}, src, m3_, {}};
-  const RouteTarget dst_target{
-      {11000, 1000}, {10000, 0, 12000, 2000}, dst0, m3_, {}};
+  const RouteTarget src_target = makeTarget(src);
+  const RouteTarget dst_target = makeTarget(dst0);
 
   const std::vector<RDLRouter::GridEdge> committed_edges = {
-      {{1000, 1000}, {1000, 8000}, 7000},
+      {.source = {1000, 1000}, .target = {1000, 8000}, .weight = 7000},
   };
   RDLRouter::TerminalAccess access_src;
   // Match via source only, match via target only, and match neither.
-  access_src.removed_edges.push_back({{1000, 1000}, {1000, 3000}, 2000});
-  access_src.removed_edges.push_back({{3000, 8000}, {1000, 8000}, 2000});
-  access_src.removed_edges.push_back({{99000, 99000}, {99000, 98000}, 1000});
+  access_src.removed_edges.push_back(
+      {.source = {1000, 1000}, .target = {1000, 3000}, .weight = 2000});
+  access_src.removed_edges.push_back(
+      {.source = {3000, 8000}, .target = {1000, 8000}, .weight = 2000});
+  access_src.removed_edges.push_back(
+      {.source = {99000, 99000}, .target = {99000, 98000}, .weight = 1000});
 
   RDLRouter::TerminalAccess access_dst;
   // Match via source only, match via target only, and match neither.
-  access_dst.removed_edges.push_back({{11000, 1000}, {13000, 1000}, 2000});
-  access_dst.removed_edges.push_back({{11000, 3000}, {11000, 1000}, 2000});
-  access_dst.removed_edges.push_back({{88000, 88000}, {88000, 87000}, 1000});
+  access_dst.removed_edges.push_back(
+      {.source = {11000, 1000}, .target = {13000, 1000}, .weight = 2000});
+  access_dst.removed_edges.push_back(
+      {.source = {11000, 3000}, .target = {11000, 1000}, .weight = 2000});
+  access_dst.removed_edges.push_back(
+      {.source = {88000, 88000}, .target = {88000, 87000}, .weight = 1000});
 
   seg.setRoute(vmap,
                {0, 1, 2, 3, 4},
@@ -527,7 +552,9 @@ TEST_F(RDLSegmentTest, GeometryHelpersPointAndEdgeObstructions90And45)
 
   // Positive slope (Oct::RIGHT), both point orderings.
   for (const auto& [p0, p1] : std::vector<std::pair<odb::Point, odb::Point>>{
-           {{0, 0}, {2000, 2000}}, {{2000, 2000}, {0, 0}}}) {
+           {{0, 0}, {2000, 2000}},
+           {{2000, 2000}, {0, 0}},
+       }) {
     const odb::Polygon right_obs = RDLSegment::getEdgeObstruction(p0, p1, 500);
     EXPECT_EQ(right_obs.getPoints().size(), 9);
     EXPECT_EQ(right_obs.getPoints().front(), right_obs.getPoints().back());
@@ -555,7 +582,9 @@ TEST_F(RDLSegmentTest, GeometryHelpersPointAndEdgeObstructions90And45)
 
   // Negative slope (Oct::LEFT), both point orderings.
   for (const auto& [p0, p1] : std::vector<std::pair<odb::Point, odb::Point>>{
-           {{0, 2000}, {2000, 0}}, {{2000, 0}, {0, 2000}}}) {
+           {{0, 2000}, {2000, 0}},
+           {{2000, 0}, {0, 2000}},
+       }) {
     const odb::Polygon left_obs = RDLSegment::getEdgeObstruction(p0, p1, 500);
     EXPECT_EQ(left_obs.getPoints().size(), 9);
     EXPECT_EQ(left_obs.getPoints().front(), left_obs.getPoints().back());
@@ -593,9 +622,8 @@ TEST_F(RDLSegmentTest, IsIntersectingLine90And45Degree)
       {2, {9000, 5000}},
       {3, {9000, 11000}},
   };
-  const RouteTarget src_target{{1000, 1000}, {0, 0, 2000, 2000}, b0, m3_, {}};
-  const RouteTarget dst_target{
-      {11000, 11000}, {10000, 10000, 12000, 12000}, p0, m3_, {}};
+  const RouteTarget src_target = makeTarget(b0);
+  const RouteTarget dst_target = makeTarget(p0);
   seg.setRoute(vmap, {0, 1, 2, 3}, {}, &src_target, &dst_target, {}, {});
 
   // 90-degree vertical & horizontal lines: hit vs miss and exact extent edge.
@@ -628,9 +656,8 @@ TEST_F(RDLSegmentTest, IsIntersectingPoint90And45DegreeRightAndLeft)
       {1, {5000, 1000}},
       {2, {5000, 9000}},
   };
-  const RouteTarget src_target{{1000, 1000}, {0, 0, 2000, 2000}, src, m3_, {}};
-  const RouteTarget dst_target{
-      {11000, 11000}, {10000, 10000, 12000, 12000}, dst, m3_, {}};
+  const RouteTarget src_target = makeTarget(src);
+  const RouteTarget dst_target = makeTarget(dst);
   seg90.setRoute(vmap90, {0, 1, 2}, {}, &src_target, &dst_target, {}, {});
 
   // With width=1000, spacing=1000 -> sq_extect = 1000, so two point squares
@@ -710,9 +737,8 @@ TEST_F(RDLSegmentTest, IsIntersectingSegmentPriorityCyclingAndMarginScaling)
       {1, {5000, 1000}},
       {2, {9000, 5000}},  // 45-degree leg as well
   };
-  const RouteTarget src_target{{1000, 1000}, {0, 0, 2000, 2000}, b0, m3_, {}};
-  const RouteTarget dst_target{
-      {11000, 1000}, {10000, 0, 12000, 2000}, p0, m3_, {}};
+  const RouteTarget src_target = makeTarget(b0);
+  const RouteTarget dst_target = makeTarget(p0);
   routed_seg.setRoute(vmap, {0, 1, 2}, {}, &src_target, &dst_target, {}, {});
 
   // Priority cycling modulo terminals_.size() (2 destinations):
@@ -750,9 +776,7 @@ TEST_F(RDLSegmentTest,
   RDLNet rdl_net(net_);
 
   auto capture = [this](const RDLSegment& seg) {
-    getLogger()->redirectStringBegin();
-    seg.reportRoutePairs(getLogger());
-    return getLogger()->redirectStringEnd();
+    return captureLog([&] { seg.reportRoutePairs(getLogger()); });
   };
 
   RDLSegment seg_empty(&rdl_net, src, {});

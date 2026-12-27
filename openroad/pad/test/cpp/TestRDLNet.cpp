@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026, The OpenROAD Authors
 
+// Unit tests for RDLNet: segment lifecycle, cover-only finalization, aggregate
+// routed/failed status, bidirectional pair and non-cover tracking, and
+// transitive DFS connectivity with cycles and ripup.
+
 #include <unordered_map>
 #include <vector>
 
@@ -52,7 +56,13 @@ class RDLNetTest : public PadTestFixture
   RouteTarget makeTarget(odb::dbITerm* iterm) const
   {
     const odb::Rect bbox = iterm->getBBox();
-    return RouteTarget{bbox.center(), bbox, iterm, m3_, {}};
+    return RouteTarget{
+        .center = bbox.center(),
+        .shape = bbox,
+        .terminal = iterm,
+        .layer = m3_,
+        .grid_access = {},
+    };
   }
 
   odb::dbTechLayer* m3_{nullptr};

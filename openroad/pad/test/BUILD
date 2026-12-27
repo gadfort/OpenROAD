@@ -252,6 +252,7 @@ cc_library(
         "//openroad/odb/src/db",
         "//openroad/tst:db_fixture",
         "//openroad/tst:physical_builder",
+        "//openroad/utl",
     ],
 )
 
@@ -326,6 +327,7 @@ cc_test(
         ":pad_test_fixture",
         "//openroad/odb/src/db",
         "//openroad/pad:pad_internal",
+        "//openroad/tst:physical_builder",
         "@boost.geometry",
         "@googletest//:gtest",
         "@googletest//:gtest_main",

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026, The OpenROAD Authors
 
+// Unit tests for Utilities::makeSpecial: special-net propagation across
+// signal, power, ground, clock, and empty nets, plus idempotency.
+
 #include "PadTestFixture.h"
 #include "Utilities.h"
 #include "gtest/gtest.h"
@@ -28,11 +31,15 @@ class UtilitiesTest : public PadTestFixture
                            name,
                            2000,
                            2000,
-                           {{.name = pin_name,
-                             .io_type = odb::dbIoType::INOUT,
-                             .layer = m3_,
-                             .rect = {0, 0, 2000, 2000},
-                             .sig_type = sig_type}},
+                           {
+                               {
+                                   .name = pin_name,
+                                   .io_type = odb::dbIoType::INOUT,
+                                   .layer = m3_,
+                                   .rect = {0, 0, 2000, 2000},
+                                   .sig_type = sig_type,
+                               },
+                           },
                            odb::dbMasterType::PAD);
   }
 
