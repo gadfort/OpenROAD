@@ -1381,5 +1381,203 @@ TEST_F(PadPlacerTest,
       single_s.place(on_stem, 61000, odb::dbOrientType::R0, false), "PAD-0001");
 }
 
+TEST_F(PadPlacerTest,
+       SpacingBloatCenterDistanceInterpolationAndLegalSnapBoundaries)
+{
+  // 1) getInstanceObstructions bloating by M3 spacing (1000 DBU):
+  //    A different-net cover bump at [20000, 4000]-[22000, 6000] must reject
+  //    non-overlapping pad pins and master OBS within 500 DBU (< 1000 spacing),
+  //    while accepting 2000 DBU (> 1000 spacing).
+  auto [n_sp_a, n_sp_b] = makeNets(block_, "n_sp_a", "n_sp_b");
+  placeBumpOnNet("b_sp_a", {20000, 4000}, n_sp_a);
+  odb::dbMaster* edge_pin_pad
+      = makePadMaster("EDGE_PIN", m3_, {3500, 4000, 4000, 6000}, 4000, 10000);
+  odb::dbMaster* edge_obs_pad = makeMasterWithOverlap(
+      "EDGE_OBS", 4000, 10000, {}, {{3500, 4000, 4000, 6000}});
+
+  SingleInstPadPlacer sp_placer(
+      getLogger(), block_, odb::Direction2D::South, row_south_);
+  // At x=15000, pin is [18500, 19000] -> gap 1000 (<= spacing bloat -> hit),
+  // wait: bloat adds +1000 to [20000, 22000] => [19000, 23000], so x=16000
+  // puts pin at [19500, 20000] (gap 0, non-overlapping -> strictly inside
+  // bloated box!). At x=14000, pin is [17500, 18000] (gap 2000 -> clear!).
+  odb::dbInst* p_pin_near = createUnplacedPad(edge_pin_pad, "p_pin_near");
+  p_pin_near->findITerm("PAD")->connect(n_sp_b);
+  EXPECT_LOGGER_ERROR(
+      sp_placer.place(p_pin_near, 16000, odb::dbOrientType::R0, false),
+      "PAD-0001");
+
+  odb::dbInst* p_obs_near = createUnplacedPad(edge_obs_pad, "p_obs_near");
+  p_obs_near->findITerm("PAD")->connect(n_sp_a);
+  EXPECT_LOGGER_ERROR(
+      sp_placer.place(p_obs_near, 16000, odb::dbOrientType::R0, false),
+      "PAD-0001");
+
+  odb::dbInst* p_pin_far = createUnplacedPad(edge_pin_pad, "p_pin_far");
+  p_pin_far->findITerm("PAD")->connect(n_sp_b);
+  sp_placer.place(p_pin_far, 14000, odb::dbOrientType::R0, false);
+  EXPECT_EQ(p_pin_far->getPlacementStatus(), odb::dbPlacementStatus::FIRM);
+
+  // 2) BumpAlignedPadPlacer::computePadBumpDistance center offset
+  //    (center_pos + inst_width / 2) on both horizontal (North) and vertical
+  //    (West) rows: wide pad (width 8000, half 4000) starting at offset 10000
+  //    has true center 14000 (vs 6000 for -half or 26000 for *2).
+  odb::dbMaster* wide8
+      = makePadMaster("WIDE8", m3_, {3000, 4000, 5000, 6000}, 8000, 10000);
+  auto [nd_h1, nd_h2, nd_v1, nd_v2]
+      = makeNets(block_, "nd_h1", "nd_h2", "nd_v1", "nd_v2");
+  // Horizontal (North): bumps at xCenter=10000 and xCenter=17000 -> 14000 is
+  // closer to 17000 (dist 3000 < 4000), whereas -half(6000) picks 10000!
+  odb::dbITerm* bh_lo = placeBumpOnNet("bh_lo", {9000, 70000}, nd_h1);
+  odb::dbITerm* bh_hi = placeBumpOnNet("bh_hi", {16000, 70000}, nd_h1);
+  // Second pad starts at offset=21000 (true center 25000 vs *2=37000): bumps
+  // at xCenter=22000 and xCenter=29000 -> 25000 is closer to 22000 (dist 3000
+  // < 4000), whereas *2(37000) picks 29000!
+  odb::dbITerm* bh2_lo = placeBumpOnNet("bh2_lo", {21000, 70000}, nd_h2);
+  odb::dbITerm* bh2_hi = placeBumpOnNet("bh2_hi", {28000, 70000}, nd_h2);
+  odb::dbInst* ph1 = createUnplacedPad(wide8, "ph1");
+  odb::dbInst* ph2 = createUnplacedPad(wide8, "ph2");
+  odb::PtrMap<odb::dbInst, odb::PtrSet<odb::dbITerm>> hconns;
+  hconns[ph1].insert(bh_lo);
+  hconns[ph1].insert(bh_hi);
+  hconns[ph2].insert(bh2_lo);
+  hconns[ph2].insert(bh2_hi);
+  BumpAlignedPadPlacer ba_h(
+      getLogger(), block_, {ph1, ph2}, odb::Direction2D::North, row_north_);
+  ba_h.setConnections(hconns);
+  ba_h.place();
+  EXPECT_EQ(ph1->getBBox()->getBox(), odb::Rect(13000, 90000, 21000, 100000));
+  EXPECT_EQ(ph2->getBBox()->getBox(), odb::Rect(21000, 90000, 29000, 100000));
+
+  // Vertical (West): symmetric check for center_pos + inst_width / 2.
+  odb::dbITerm* bv_lo = placeBumpOnNet("bv_lo", {30000, 9000}, nd_v1);
+  odb::dbITerm* bv_hi = placeBumpOnNet("bv_hi", {30000, 16000}, nd_v1);
+  odb::dbITerm* bv2_lo = placeBumpOnNet("bv2_lo", {30000, 21000}, nd_v2);
+  odb::dbITerm* bv2_hi = placeBumpOnNet("bv2_hi", {30000, 28000}, nd_v2);
+  odb::dbInst* pv1 = createUnplacedPad(wide8, "pv1");
+  odb::dbInst* pv2 = createUnplacedPad(wide8, "pv2");
+  odb::PtrMap<odb::dbInst, odb::PtrSet<odb::dbITerm>> vconns;
+  vconns[pv1].insert(bv_lo);
+  vconns[pv1].insert(bv_hi);
+  vconns[pv2].insert(bv2_lo);
+  vconns[pv2].insert(bv2_hi);
+  BumpAlignedPadPlacer ba_v(
+      getLogger(), block_, {pv1, pv2}, odb::Direction2D::West, row_west_);
+  ba_v.setConnections(vconns);
+  ba_v.place();
+  EXPECT_EQ(pv1->getBBox()->getBox(), odb::Rect(0, 13000, 10000, 21000));
+  EXPECT_EQ(pv2->getBBox()->getBox(), odb::Rect(0, 21000, 10000, 29000));
+
+  // 3) PlacerPadPlacer::initialPoolMapping with non-zero low anchor (low > 0):
+  //    i0 bumped at 15000, i1 bumped at 30000, i2 unbumped, i3 bumped at 70000.
+  //    True interpolation places i2 at midpoint 50000 (whereas mutating span
+  //    offset[high] - offset[low] to '+' drags i2 way left toward 36000).
+  auto [ni0, ni1, ni3] = makeNets(block_, "ni0", "ni1", "ni3");
+  odb::dbITerm* bi0 = placeBumpOnNet("bi0", {70000, 14000}, ni0);
+  odb::dbITerm* bi1 = placeBumpOnNet("bi1", {70000, 29000}, ni1);
+  odb::dbITerm* bi3 = placeBumpOnNet("bi3", {70000, 69000}, ni3);
+  odb::dbInst* pi0 = createUnplacedPad(pad_master_, "pi0");
+  odb::dbInst* pi1 = createUnplacedPad(pad_master_, "pi1");
+  odb::dbInst* pi2 = createUnplacedPad(pad_master_, "pi2");  // unbumped
+  odb::dbInst* pi3 = createUnplacedPad(pad_master_, "pi3");
+  odb::PtrMap<odb::dbInst, odb::PtrSet<odb::dbITerm>> iconns;
+  iconns[pi0].insert(bi0);
+  iconns[pi1].insert(bi1);
+  iconns[pi3].insert(bi3);
+  PlacerPadPlacer interp_placer(getLogger(),
+                                block_,
+                                {pi0, pi1, pi2, pi3},
+                                odb::Direction2D::East,
+                                row_east_);
+  interp_placer.setConnections(iconns);
+  interp_placer.place();
+  EXPECT_NEAR(pi0->getBBox()->getBox().yCenter(), 15000, 1000);
+  EXPECT_NEAR(pi1->getBBox()->getBox().yCenter(), 30000, 1000);
+  EXPECT_NEAR(pi2->getBBox()->getBox().yCenter(), 50000, 2000);
+  EXPECT_NEAR(pi3->getBBox()->getBox().yCenter(), 70000, 1000);
+
+  // 4) PlacerPadPlacer::getNearestLegalPosition exact boundaries on isolated
+  //    single-pad calls (clean South sub-block):
+  //    - Blockage [42000, 50000], single pad targeting 48000 (closer to right
+  //      edge 50000 -> start=40000, end=52000): MUST snap right to [50000,
+  //      54000] (kills (target - start) < (end + target)).
+  //    - Blockage at exact row_start + pad_width = [14000, 20000] (start ==
+  //      getRowStart(inst) == 12000): pad targeting 15000 stays at [10000,
+  //      14000] (kills start <= getRowStart).
+  //    - Blockage at exact row_end - pad_width = [80000, 86000] (end ==
+  //      getRowEnd(inst) == 88000): pad targeting 85000 stays at [86000,
+  //      90000] (kills end >= getRowEnd).
+  auto iso_db = utl::UniquePtrWithDeleter<odb::dbDatabase>(
+      odb::dbDatabase::create(), &odb::dbDatabase::destroy);
+  odb::dbTech* itech = tst::makeTech(iso_db.get(), "it", kDbuPerMicron);
+  odb::dbTechLayer* im3
+      = tst::addRoutingLayer(itech, "M3", {.width = 1000, .pitch = 2000});
+  im3->setSpacing(1000);
+  odb::dbLib* ilib = tst::makeLib(iso_db.get(), itech, "il");
+  odb::dbBlock* iblk
+      = tst::makeBlock(iso_db.get(), itech, {0, 0, kDieSize, kDieSize});
+  odb::dbSite* isite = odb::dbSite::create(ilib, "ISITE");
+  isite->setWidth(1000);
+  isite->setHeight(10000);
+  isite->setClass(odb::dbSiteClass::PAD);
+  odb::dbRow* irow = odb::dbRow::create(iblk,
+                                        "ISO_SOUTH",
+                                        isite,
+                                        10000,
+                                        0,
+                                        odb::dbOrientType::R0,
+                                        odb::dbRowDir::HORIZONTAL,
+                                        80,
+                                        1000);
+  odb::dbMaster* ipad = tst::makeMaster(ilib,
+                                        "IPAD",
+                                        4000,
+                                        10000,
+                                        {{.name = "PAD",
+                                          .io_type = odb::dbIoType::INOUT,
+                                          .layer = im3,
+                                          .rect = {1000, 4000, 3000, 6000}}},
+                                        odb::dbMasterType::PAD_INOUT);
+  odb::dbMaster* ibump = tst::makeMaster(ilib,
+                                         "IBUMP",
+                                         2000,
+                                         2000,
+                                         {{.name = "PAD",
+                                           .io_type = odb::dbIoType::INOUT,
+                                           .layer = im3,
+                                           .rect = {0, 0, 2000, 2000}}},
+                                         odb::dbMasterType::COVER_BUMP);
+
+  odb::dbBlockage::create(iblk, 14000, 0, 20000, 10000);
+  odb::dbBlockage::create(iblk, 42000, 0, 50000, 10000);
+  odb::dbBlockage::create(iblk, 80000, 0, 86000, 10000);
+
+  auto place_iso_single = [&](const char* suffix, int bump_x) {
+    odb::dbNet* net
+        = odb::dbNet::create(iblk, (std::string("in_") + suffix).c_str());
+    odb::dbInst* b = odb::dbInst::create(
+        iblk, ibump, (std::string("ib_") + suffix).c_str());
+    b->setOrigin(bump_x - 1000, 30000);
+    b->setPlacementStatus(odb::dbPlacementStatus::FIRM);
+    b->findITerm("PAD")->connect(net);
+    odb::dbInst* p = odb::dbInst::create(
+        iblk, ipad, (std::string("ip_") + suffix).c_str());
+    odb::PtrMap<odb::dbInst, odb::PtrSet<odb::dbITerm>> conns;
+    conns[p].insert(b->findITerm("PAD"));
+    PlacerPadPlacer placer(
+        getLogger(), iblk, {p}, odb::Direction2D::South, irow);
+    placer.setConnections(conns);
+    placer.place();
+    return p->getBBox()->getBox();
+  };
+
+  EXPECT_EQ(place_iso_single("mid_r", 48000),
+            odb::Rect(50000, 0, 54000, 10000));
+  EXPECT_EQ(place_iso_single("start_eq", 15000),
+            odb::Rect(10000, 0, 14000, 10000));
+  EXPECT_EQ(place_iso_single("end_eq", 85000),
+            odb::Rect(86000, 0, 90000, 10000));
+}
+
 }  // namespace
 }  // namespace pad
